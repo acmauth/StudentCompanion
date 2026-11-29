@@ -5,6 +5,7 @@ import { jwtDecode } from "jwt-decode";
 import { goto } from '$app/navigation';
 import { toastController } from 'ionic-svelte';
 import { ApiError, AuthExpiredError, NetworkError } from '$services/errors';
+import appConfig from '$src/app.config';
 /**
  * Flexible OpenID Connect Client with PKCE for Capacitor Apps
  * Supports both mobile (in-app browser) and web browser flows
@@ -19,13 +20,15 @@ type OIDCClientConfig = {
   redirectUri: string;        // Redirect URI registered with the provider
   scope?: string;             // Scopes to request (default: 'openid')
   realm?: string;             // Realm or tenant if applicable
-  // Capacitor-specific
-  isMobile?: boolean ;         // Whether running in a mobile environment
   // Optional: custom storage (defaults to sessionStorage/localStorage)
   storage?: Storage;
-  isIOS: boolean | undefined;
-  isProduction: boolean;
 };
+
+export type Tenant = keyof typeof appConfig.auth;
+
+function isTenant(value: unknown): value is Tenant {
+  return typeof value === 'string' && value in appConfig.auth;
+}
 
 
 // Mutex for token refresh.
@@ -33,7 +36,9 @@ let refreshInFlight: Promise<any> | null = null;
 
 class OIDCClient {
   private config: OIDCClientConfig;
-  constructor(config: OIDCClientConfig) {
+  readonly tenant: Tenant;
+  constructor(tenant: Tenant, config: OIDCClientConfig) {
+    this.tenant = tenant;
     this.config = {
       authUrl: config.authUrl,
       tokenUrl: config.tokenUrl,
@@ -43,12 +48,8 @@ class OIDCClient {
       redirectUri: config.redirectUri,
       scope: config.scope || 'openid',
       realm: config.realm,
-      // Capacitor-specific
-      isMobile: config.isMobile || false,
       // Optional: custom storage (defaults to sessionStorage/localStorage)
       storage: config.storage || window.sessionStorage,
-      isProduction: config.isProduction,
-      isIOS: config.isIOS
     };
     
     // Build URLs with realm if provided
@@ -133,13 +134,11 @@ class OIDCClient {
   // Build authorization URL
   async buildAuthUrl() {
     // const state = this.generateRandomString();
-    const isIos = !!(this.config?.isMobile && this.config?.isIOS);
-
     const state = encodeURIComponent(btoa(JSON.stringify(
       {
-        "production": this.config.isProduction,
-        "mobile": this.config?.isMobile,
-        "ios": this.config?.isIOS,
+        "production": appConfig.isProduction,
+        "mobile": appConfig.isMobile,
+        "ios": appConfig.isIOS,
         "version": 1
       }
     )))
@@ -169,7 +168,10 @@ class OIDCClient {
   async login() {
     const authUrl = await this.buildAuthUrl();
 
-    if (this.config.isMobile) {
+    // Remember which tenant started the flow, so the callback and later refreshes use the same config
+    this.setItemInStore('tenant', this.tenant);
+
+    if (appConfig.isMobile) {
       // Use Capacitor's Browser plugin for mobile
       // Import: import { Browser } from '@capacitor/browser';
       const { Browser } = await import('@capacitor/browser');
@@ -183,7 +185,7 @@ class OIDCClient {
   // Handle callback after redirect
   async handleCallback(callbackUrl: string) {
 
-    if (this.config.isMobile) {
+    if (appConfig.isMobile) {
       // Close the in-app browser
       const { Browser } = await import('@capacitor/browser');
       await Browser.close();
@@ -366,6 +368,7 @@ class OIDCClient {
     this.removeItemFromStore('refresh_token');
     this.removeItemFromStore('id_token');
     this.removeItemFromStore('expires_at');
+    this.removeItemFromStore('tenant');
   }
 
   // Logout
@@ -444,6 +447,17 @@ class OIDCClient {
 
 // Export for use
 export default OIDCClient;
+
+/**
+ * Returns a client for the given tenant, or for the tenant persisted by the last login() call.
+ * There is no default tenant: returns null when none was given and none is persisted
+ * (i.e. the user is logged out / hasn't picked a tenant yet).
+ */
+export function getAuthClient(tenant?: Tenant): OIDCClient | null {
+  const resolved = tenant ?? get(loginStore).tenant;
+  if (!isTenant(resolved)) return null;
+  return new OIDCClient(resolved, appConfig.auth[resolved]);
+}
 
 // Example usage:
 /*

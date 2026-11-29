@@ -1,4 +1,4 @@
-import OIDCClient from "$services/authentication/OIDCClient.js";
+import OIDCClient, { getAuthClient } from "$services/authentication/OIDCClient.js";
 import Config from "$src/app.config";
 import { ApiError, AuthExpiredError, NetworkError } from "$services/errors";
 
@@ -33,7 +33,8 @@ async function getValidToken(authClient: OIDCClient): Promise<string> {
 
 async function oidcApiRequest(endpoint: string): Promise<Object> {
 
-  const authClient = new OIDCClient(Config.auth);
+  const authClient = getAuthClient();
+  if (!authClient) throw new AuthExpiredError('No tenant');
   const token = await getValidToken(authClient);
 
   const url = `${Config.universis.api}/${endpoint}`;
