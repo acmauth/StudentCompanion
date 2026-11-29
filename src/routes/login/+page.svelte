@@ -12,6 +12,9 @@
 	import { t, changeLocale } from '$methods/i18n';
   	import { invalidateAuth } from '$services/authentication/logOut';
 
+	let hiddenFacultyLogintimer = 0;
+	$: {if(hiddenFacultyLogintimer==10){hiddenFacultyLogintimer = 0;onLoginClick('faculty');}}
+
   let loading = false;
   let error = '';
   let userInfo: any = null;
@@ -150,7 +153,7 @@
 			<!-- Footer -->
 			<div class="footer">
 				<div class="footer-content">
-					<img src={AuthLogoWhite} alt="AUTH Logo" class="university-logo" />
+					<img src={AuthLogoWhite} alt="AUTH Logo" class="university-logo" on:click={()=>{hiddenFacultyLogintimer+=1;}} aria-hidden/>
 					<p class="footer-text">
 						{$t('login.poweredBy')}<br />
 						<strong>{$t('login.university')}</strong>
