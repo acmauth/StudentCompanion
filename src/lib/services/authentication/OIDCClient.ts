@@ -454,7 +454,16 @@ export default OIDCClient;
  * (i.e. the user is logged out / hasn't picked a tenant yet).
  */
 export function getAuthClient(tenant?: Tenant): OIDCClient | null {
-  const resolved = tenant ?? get(loginStore).tenant;
+  const store = get(loginStore);
+
+  // Migration: sessions from before multitenancy have tokens but no tenant.
+  // The only login back then used the students config, so persist that.
+  if (!tenant && !store.tenant && store.refresh_token) {
+    loginStore.update((s) => ({ ...s, tenant: 'students' }));
+    return new OIDCClient('students', appConfig.auth.students);
+  }
+
+  const resolved = tenant ?? store.tenant;
   if (!isTenant(resolved)) return null;
   return new OIDCClient(resolved, appConfig.auth[resolved]);
 }

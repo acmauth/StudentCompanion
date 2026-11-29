@@ -19,14 +19,12 @@ export async function handleCallback(url: string) {
       // console.log('Login successful', tokens);
 
       // Get user info
-      // TODO multitenant: faculty userInfoUrl currently points to /students/me/grades, will likely fail for teacher tokens
       userInfo = await authClient.getUserInfo();
       isAuthenticated = true;
 
       
       // Login success!
       //Hooks
-      // TODO multitenant: hooks may fetch student-only data, check behaviour for faculty
       await hooks();
 
       //Redirect with clear url

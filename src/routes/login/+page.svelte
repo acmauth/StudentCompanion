@@ -69,7 +69,6 @@
     
     if (authClient && isAuthenticated) {
       try {
-        // TODO multitenant: faculty userInfoUrl currently points to /students/me/grades
         userInfo = await authClient.getUserInfo();
       } catch (err) {
         console.error('Failed to get user info:', err);

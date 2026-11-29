@@ -21,17 +21,19 @@ const appConfig = {
             redirectUri: 'https://applink.aristomate.auth.gr/authsso/callback',
             scope: 'students:read offline_access openid',
             tokenUrl: isMobile ? undefined : 'https://applink.aristomate.auth.gr/api/auth/token',
+            // Universis endpoint (relative to universis.api) for the logged in user's profile
+            profileEndpoint: 'Students/me',
         },
-        // TODO multitenant: userInfoUrl points to a students endpoint, a teacher token will likely be rejected
         faculty: {
             authUrl: 'https://oauth2.it.auth.gr/auth',
-            userInfoUrl: 'https://universis-api.it.auth.gr/api/students/me/grades?$filter=courseExam/year%20eq%202002',
+            userInfoUrl: 'https://universis-api.it.auth.gr/api/instructors/me/currentExams',
             logoutUrl: 'https://oauth2.it.auth.gr/auth/realms/universis/protocol/openid-connect/logout',
             realm: 'universis',
             clientId: 'aristomate-faculty',
             redirectUri: 'https://faculty.aristomate.auth.gr/authsso/callback',
             scope: 'teachers:read offline_access openid',
             tokenUrl: isMobile ? undefined : 'https://applink.aristomate.auth.gr/api/auth/token',
+            profileEndpoint: 'instructors/me',
         },
     },
     universis: {
