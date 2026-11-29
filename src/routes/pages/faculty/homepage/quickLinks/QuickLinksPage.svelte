@@ -32,7 +32,7 @@
 			imagelink: undefined
 		},
 		{
-			linktitle: $t('links.webrescom'),
+			linktitle: $t('faculty.links.webrescom'),
 			linkaddress: "https://webrescom.rc.auth.gr",
 			imagelink: webrescomLogo
 		},

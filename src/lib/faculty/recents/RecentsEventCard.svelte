@@ -1,5 +1,4 @@
 <script lang="ts">
-  // TODO faculty: /pages/faculty/calendar is not implemented yet (tab commented out in faculty/+layout.svelte)
     import type { Event } from '$components/calendar/event/event';
     import { getLocale } from '$methods/i18n';
     import { calendarOutline } from 'ionicons/icons';

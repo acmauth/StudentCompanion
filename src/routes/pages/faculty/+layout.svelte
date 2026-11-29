@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import initializeNotifications from '$services/notifications/push/core';
 	import { webmailLoggedIn as webmailAuthenticated} from '$services/webmail/userCredsFlagStore';
-	// import { handleChangedPermission } from '$services/notifications/calendar/exactAlarmPermissionStore';
+	import { handleChangedPermission } from '$services/notifications/calendar/exactAlarmPermissionStore';
 
 	// Routes
 	$: restaurantIcon = activeTab === 'menu' ? restaurant : restaurantOutline;
@@ -33,19 +33,18 @@
 			tab: 'homepage',
 			path: '/pages/faculty/homepage'
 		},
-		// TODO faculty: enable once the faculty grades and calendar pages exist
-		// {
-		// 	// label: $t('navigation.progress'),
-		// 	icon: statsChartIcon,
-		// 	tab: 'grades',
-		// 	path: '/pages/faculty/grades'
-		// },
-		// {
-		// 	// label: $t('navigation.calendar'),
-		// 	icon: calendarIcon,
-		// 	tab: 'calendar',
-		// 	path: '/pages/faculty/calendar'
-		// }
+		{
+			// label: $t('navigation.progress'),
+			icon: statsChartIcon,
+			tab: 'grades',
+			path: '/pages/faculty/grades'
+		},
+		{
+			// label: $t('navigation.calendar'),
+			icon: calendarIcon,
+			tab: 'calendar',
+			path: '/pages/faculty/calendar'
+		}
 	];
 
 	let activeTab = 'homepage';
@@ -61,9 +60,8 @@
 			await initializeNotifications();
 		}
 
-		// TODO faculty: re-enable with the calendar tab
 		// reschedule calendar notifications if the exact alarm permission changes
-		// handleChangedPermission();
+		handleChangedPermission();
 	});
 
 </script>

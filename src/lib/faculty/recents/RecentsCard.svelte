@@ -40,7 +40,7 @@
     const COMBINING_MARKS = new RegExp(`[${String.fromCharCode(0x300)}-${String.fromCharCode(0x36f)}]`, 'g');
 
     function formatPeriodLabel(period: PeriodKey): string {
-        return $t(`recentevents.period.${period}`)
+        return $t(`faculty.recentevents.period.${period}`)
             .normalize("NFD")
             .replace(COMBINING_MARKS, "")
             .toUpperCase();
@@ -118,7 +118,7 @@
     {#if recentItems.length === 0}
         <div class="empty-msg">
             <ion-icon icon={sparklesOutline}></ion-icon>
-            <p>{$t('recentevents.nonews')}</p>
+            <p>{$t('faculty.recentevents.nonews')}</p>
         </div>
     {:else}
         <div class="timeline">

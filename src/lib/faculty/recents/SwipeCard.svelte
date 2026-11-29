@@ -1,5 +1,4 @@
 <script lang="ts">
-  // TODO faculty: /pages/faculty/calendar is not implemented yet (tab commented out in faculty/+layout.svelte)
     import { createEventDispatcher } from "svelte";
     import { goto } from "$app/navigation";
     import type { Event } from '$components/calendar/event/event';

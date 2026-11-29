@@ -15,7 +15,7 @@
 	import { EventStore } from '$components/calendar/event/eventStore';
 	import type { Event } from '$components/calendar/event/event';
 	import { getEventTypeValue } from '$components/calendar/event/event';
-	import { buildCalendarWeeks, type DayObject } from '$components/calendar/calendarUtils';
+	import { buildCalendarWeeks, type DayObject } from '$lib/faculty/calendar/calendarUtils';
 	import { getNextOccurrence } from '$components/calendar/calendarFunctions';
 	import Links from '$src/routes/pages/faculty/homepage/quickLinks/QuickLinksPage.svelte';
 	import Notifications from '$src/routes/pages/faculty/homepage/notifications/NotificationsPage.svelte';

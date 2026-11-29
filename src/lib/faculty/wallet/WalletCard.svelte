@@ -165,10 +165,9 @@
 				</div>
 			</div>
 
-			<!-- TODO faculty: /pages/faculty/grades is not implemented yet (tab commented out in faculty/+layout.svelte) -->
 			<div class="stats-container" on:click={()=>{goto("/pages/faculty/grades")}} aria-hidden>
-				<CardIndicator icon={people} rightValue={numberOfStudents.toString()} rightDesc={$t('homepage.students')} />
-				<CardIndicator icon={library} rightValue={numberOfCourses.toString()} rightDesc={$t('homepage.courses')} />
+				<CardIndicator icon={people} rightValue={numberOfStudents.toString()} rightDesc={$t('faculty.homepage.students')} />
+				<CardIndicator icon={library} rightValue={numberOfCourses.toString()} rightDesc={$t('faculty.homepage.courses')} />
 			</div>
 		</div>
 

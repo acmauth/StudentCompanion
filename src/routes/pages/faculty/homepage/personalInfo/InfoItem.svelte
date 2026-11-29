@@ -29,14 +29,14 @@
 			[{ image: universityLogo, label: $t('homepage.institution'), value: $t('homepage.university') }],
 			[
 				{ icon: businessOutline, label: $t('homepage.department'), value: departmentName },
-				{ icon: bookOutline, label: $t('homepage.expertise'), value: expertise}
+				{ icon: bookOutline, label: $t('faculty.homepage.expertise'), value: expertise}
 			],
 			[
-				{ icon: idCardOutline, label: $t('homepage.category'), value: category },
-				{ icon: ribbonOutline, label: $t('homepage.specialty'), value: specialty}
+				{ icon: idCardOutline, label: $t('faculty.homepage.category'), value: category },
+				{ icon: ribbonOutline, label: $t('faculty.homepage.specialty'), value: specialty}
 			],
 			[
-				{ icon: fingerPrintOutline, label: $t('homepage.amd'), value: amd, copyable: true }
+				{ icon: fingerPrintOutline, label: $t('faculty.homepage.amd'), value: amd, copyable: true }
 			],
 			[
 				{ icon: personOutline, label: $t('homepage.username'), value: username, copyable: true},
@@ -46,10 +46,10 @@
 
 			],
 			[
-				{ icon: globeOutline, label: $t('homepage.website'), value: personalWebsite, copyable: true }, //can be null
+				{ icon: globeOutline, label: $t('faculty.homepage.website'), value: personalWebsite, copyable: true }, //can be null
 			],
 			[
-				{ icon: phonePortraitOutline, label: $t('homepage.workphone'), value: workPhone, copyable: true } //can be null
+				{ icon: phonePortraitOutline, label: $t('faculty.homepage.workphone'), value: workPhone, copyable: true } //can be null
 			],
 		] as InfoField[][]
 	)
