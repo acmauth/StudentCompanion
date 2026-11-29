@@ -497,3 +497,11 @@ const response = await client.fetch('https://api.example.com/data');
 // Logout
 await client.logout();
 */
+
+/**
+ * Landing page for the logged in tenant, or the login page when there is no session.
+ */
+export function getHomePath(): string {
+  const tenant = getAuthClient()?.tenant;
+  return tenant ? appConfig.auth[tenant].homePath : '/login';
+}

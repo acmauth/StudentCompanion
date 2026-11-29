@@ -1,5 +1,5 @@
 import { goto } from "$app/navigation";
-import { getAuthClient, type Tenant } from "$services/authentication/OIDCClient";
+import { getAuthClient, getHomePath, type Tenant } from "$services/authentication/OIDCClient";
 import hooks from '$services/authentication/loginHooks/hooks';
 
 
@@ -28,7 +28,7 @@ export async function handleCallback(url: string) {
       await hooks();
 
       //Redirect with clear url
-      goto('/pages/homepage', { replaceState: true });
+      goto(getHomePath(), { replaceState: true });
     } catch (err) {
       console.error('Login failed:', err);
       error = err.message || 'Authentication failed';

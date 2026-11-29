@@ -19,27 +19,32 @@
 			// WARNING: Translated labels cause race condition!!!!
 			// label: $t('navigation.maps'),
 			icon: mapIcon,
-			tab: 'maps'
+			tab: 'maps',
+			path: '/pages/students/maps'
 		},
 		{
 			// label: $t('navigation.club'),
 			icon: restaurantIcon,
-			tab: 'menu'
+			tab: 'menu',
+			path: '/pages/students/menu'
 		},
 		{
 			// label: $t('navigation.home'),
 			icon: homeIcon,
-			tab: 'homepage'
+			tab: 'homepage',
+			path: '/pages/students/homepage'
 		},
 		{
 			// label: $t('navigation.progress'),
 			icon: statsChartIcon,
-			tab: 'grades'
+			tab: 'grades',
+			path: '/pages/students/grades'
 		},
 		{
 			// label: $t('navigation.calendar'),
 			icon: calendarIcon,
-			tab: 'calendar'
+			tab: 'calendar',
+			path: '/pages/students/calendar'
 		}
 		
 	];

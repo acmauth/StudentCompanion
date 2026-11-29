@@ -23,6 +23,7 @@ const appConfig = {
             tokenUrl: isMobile ? undefined : 'https://applink.aristomate.auth.gr/api/auth/token',
             // Universis endpoint (relative to universis.api) for the logged in user's profile
             profileEndpoint: 'Students/me',
+            homePath: '/pages/students/homepage',
         },
         faculty: {
             authUrl: 'https://oauth2.it.auth.gr/auth',
@@ -34,6 +35,7 @@ const appConfig = {
             scope: 'teachers:read offline_access openid',
             tokenUrl: isMobile ? undefined : 'https://applink.aristomate.auth.gr/api/auth/token',
             profileEndpoint: 'instructors/me',
+            homePath: '/pages/faculty/homepage',
         },
     },
     universis: {

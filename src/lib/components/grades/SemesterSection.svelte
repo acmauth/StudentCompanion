@@ -2,7 +2,7 @@
 	import type { course } from '$services/universis/courseType';
 	import AppCard from '$common/AppCard.svelte';
 	import * as allIonicIcons from 'ionicons/icons';
-	import Course from '$src/routes/pages/grades/course/CoursePage.svelte';
+	import Course from '$src/routes/pages/students/grades/course/CoursePage.svelte';
 	import CourseRow from './CourseRow.svelte';
 	import { navController } from '$common/stackedNav';
 	import { getSemester } from './helpers';
