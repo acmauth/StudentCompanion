@@ -3,6 +3,7 @@ import { goto } from "$app/navigation";
 import OIDCClient from "$lib/authentication/OIDCClient";
 import Config from "$src/app.config";
 import hooks from '$src/lib/functions/hooks/login/hooks';
+import { applyUserScope } from '$src/routes/persistedStoreDeclarations';
 
 
 // Initialize OIDC client
@@ -23,7 +24,10 @@ export async function handleCallback(url: string) {
       userInfo = await authClient.getUserInfo();
       isAuthenticated = true;
 
-      
+      // The tokens are in loginStore now, so the per-user stores can be
+      // pointed at this account before the login hooks write to them.
+      await applyUserScope();
+
       // Login success!
       //Hooks
       await hooks();

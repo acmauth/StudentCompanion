@@ -50,9 +50,30 @@ export function currentUserScope(): string {
 
 export async function loadPersistedStores() {
     console.log('Loading persisted stores');
+    // Device-wide stores first: loginStore holds the tokens that resolve the
+    // scope, and reading them from Preferences only happens inside its own
+    // loadFromStorage(). Resolving the scope before that load reports an empty
+    // user id on every cold start, which is what left the stores unnamespaced
+    // after a re-login.
+    await Promise.all(
+        persistedStores.filter(store => !store.isUserScoped).map(store => store.loadFromStorage())
+    );
     const scope = currentUserScope();
-    persistedStores.forEach(store => store.setScope(scope));
-    await Promise.all(persistedStores.map(store => store.loadFromStorage()));
+    const userScopedStores = persistedStores.filter(store => store.isUserScoped);
+    userScopedStores.forEach(store => store.setScope(scope));
+    await Promise.all(userScopedStores.map(store => store.loadFromStorage()));
+}
+
+/**
+ * Applies the scope of the user who just logged in, without reloading the app.
+ * Login completes through a client-side navigation, so the startup routine in
+ * the root page never runs again for that session.
+ */
+export async function applyUserScope() {
+    const scope = currentUserScope();
+    const userScopedStores = persistedStores.filter(store => store.isUserScoped);
+    userScopedStores.forEach(store => store.setScope(scope));
+    await Promise.all(userScopedStores.map(store => store.loadFromStorage()));
 }
 
 export async function resetPersistedStores() {
