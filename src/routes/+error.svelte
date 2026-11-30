@@ -5,6 +5,7 @@
     import Logo from '$assets/common/brand/Logo_full.png';
     import { t } from '$methods/i18n';
     import { invalidateAuth } from '$services/authentication/logOut';
+    import { getHomePath } from '$services/authentication/OIDCClient';
     
     $: errorStatus = $page.status;
     $: errorMessage = $page.error?.message || "An unexpected error occurred.";
@@ -22,7 +23,7 @@
             </p>
         </ion-text>
 
-        <ion-button mode='ios' expand="block" on:click={() => goto('/pages/homepage')} class="home-button" aria-hidden>
+        <ion-button mode='ios' expand="block" on:click={() => goto(getHomePath())} class="home-button" aria-hidden>
             <ion-icon slot="start" icon={homeOutline}></ion-icon>
             {$t('errorPage.homeButton')}
         </ion-button>

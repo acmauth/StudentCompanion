@@ -151,7 +151,7 @@
                 <ion-chip
                     outline
                     class="location-chip"
-                    on:click={() => { if (copyEvent.locationCode) goto("/pages/maps?roomid=" + copyEvent.locationCode);}}
+                    on:click={() => { if (copyEvent.locationCode) goto("/pages/common/maps?roomid=" + copyEvent.locationCode);}}
                     aria-hidden
                 >
                     <ion-icon icon={navigateCircle}></ion-icon>

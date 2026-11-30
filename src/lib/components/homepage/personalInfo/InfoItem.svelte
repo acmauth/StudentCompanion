@@ -8,7 +8,7 @@
 	import type { ToastOptions } from '@ionic/core';
 	import { t } from '$methods/i18n';
 	import { navController } from '$common/stackedNav';
-	import AvatarBuilder from '$src/routes/pages/homepage/avatarBuilder/AvatarEditorPage.svelte'
+	import AvatarBuilder from '$src/routes/pages/common/avatarBuilder/AvatarEditorPage.svelte'
 	import AvatarPreview from '$components/homepage/avatar/AvatarPreview.svelte';
 	import { avatarStore } from '$methods/avatar/avatarStore';
 

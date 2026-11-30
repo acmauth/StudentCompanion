@@ -4,15 +4,9 @@ import type { LoginTokens } from './loginStore';
 import { get } from "svelte/store";
 import reauthenticate from "$services/universis/authenticatorDeprecated/reauthenticate.js";
 import { Network } from '@capacitor/network';
-import OIDCClient from "./OIDCClient.js";
-import { Capacitor } from "@capacitor/core";
+import { getAuthClient } from "./OIDCClient.js";
 import Config from "$src/app.config";
 import { AuthExpiredError } from "$services/errors";
-
-
-
-const isMobile = Capacitor.isNativePlatform();
-const authClient = new OIDCClient(Config.auth);
 
 
 
@@ -30,6 +24,10 @@ export async function judgeAuth(): Promise<boolean> {
     */
     const onLineStatus = (await Network.getStatus()).connected;
     if (!onLineStatus) return true;
+
+    // No persisted tenant means no session
+    const authClient = getAuthClient();
+    if (!authClient) return false;
 
     if (!authClient.isAuthenticated()) return false;
     if (!authClient.isExpired()) return true;

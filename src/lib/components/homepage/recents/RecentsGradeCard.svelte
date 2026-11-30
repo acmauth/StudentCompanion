@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { navController } from "$common/stackedNav";
-  import Course from "$src/routes/pages/grades/course/CoursePage.svelte";
+  import Course from "$src/routes/pages/students/grades/course/CoursePage.svelte";
 	import timeSinceDate from "$methods/format/getTimeSinceDate";
 	import { getLocale } from "$methods/i18n";
   import { school } from 'ionicons/icons';
