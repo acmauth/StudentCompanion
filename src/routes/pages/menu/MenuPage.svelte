@@ -1,304 +1,129 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { register } from 'swiper/element/bundle';
-	import IonPage from 'ionic-svelte/components/IonPage.svelte';
+	import type { SwiperContainer } from 'swiper/element';
 	import * as allIonicIcons from 'ionicons/icons';
 	import { getMenu, type MenuDay } from '$services/scrapers/menu/scraper';
-	import SubPageHeader from '$common/SubPageHeader.svelte';
-	import MenuSkeleton from '$components/menu/MenuSkeleton.svelte';
+	import ReservationPlanner from '$components/menu/ReservationPlanner.svelte';
+	import { campusTime, dayLabel, hourLabel, meals, serviceHours, timeRange, type Meal } from '$components/menu/diningSchedule';
 	import { locale, t } from '$methods/i18n';
 	import appConfig from '$src/app.config';
 
 	register();
-
-	let cafeteriaData: string[] = [];
-	let cafeteriaDates: (string | null)[] = [];
-	let breakfastData: string = '';
-	let lunchData: string = '';
-	let dinnerData: string = '';
-	let title: string = $t('menu.todaysMenu');
-	let defaultSlideIndex: number = 0;
-
-	// Weekday keys (index order matches cafeteriaData/cafeteriaDates and menu.<day> i18n keys)
 	const weekDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-
-	// Meal tabs shown above the swiper (index order matches the swiper slide order)
-	const mealTabs = ['breakfast', 'lunch', 'dinner'];
 	const mealIcons = [allIonicIcons.cafeOutline, allIonicIcons.restaurantOutline, allIonicIcons.moonOutline];
-	let activeMealKey = mealTabs[0];
+	let planner: ReservationPlanner;
+	let swiper: SwiperContainer;
+	let clock = campusTime();
+	let pickedMeal: Meal | null = null;
+	let reload = 0;
 
-
-	const TIME_RANGE_RE = /\d{1,2}[:.]\d{2}\s*[–—-]\s*\d{1,2}[:.]\d{2}/;
-
-	function markHoursParagraphs(html: string): string {
-		if (!html || typeof DOMParser === 'undefined') return html;
-		try {
-			const doc = new DOMParser().parseFromString(html, 'text/html');
-			doc.body.querySelectorAll('p').forEach((p) => {
-				const text = (p.textContent || '').trim();
-				const isCandidate = p.previousElementSibling?.tagName === 'H2' || TIME_RANGE_RE.test(text);
-				if (!isCandidate) return;
-				const match = text.match(TIME_RANGE_RE);
-				if (match) {
-					p.textContent = match[0];
-					p.classList.add('menu-hours');
-				} else {
-					p.remove();
-				}
-			});
-			return doc.body.innerHTML;
-		} catch {
-			return html;
-		}
+	function menuFeed(language: string, _day: string, _reload: number) {
+		return getMenu(language);
 	}
 
-	// The "full" day HTML leads with its own date line (e.g. "📅 29/06/2026").
-	// Pull that out so it can sit next to the weekday name in the accordion
-	// header instead of being hidden inside the collapsed content.
-	const DATE_RE = /\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/;
-
-	function extractLeadingDate(html: string): { date: string | null; html: string } {
-		if (!html || typeof DOMParser === 'undefined') return { date: null, html };
-		try {
-			const doc = new DOMParser().parseFromString(html, 'text/html');
+	// The feed embeds the published date in the first paragraph of each full menu.
+	function prepareWeek(days: MenuDay[]) {
+		return days.map((day) => {
+			const doc = new DOMParser().parseFromString(day.full || '', 'text/html');
 			const first = doc.body.firstElementChild;
-			const match = first?.tagName === 'P' ? (first.textContent || '').match(DATE_RE) : null;
-			if (!match) return { date: null, html };
-			first!.remove();
-			return { date: match[0], html: doc.body.innerHTML };
-		} catch {
-			return { date: null, html };
+			const match = first?.tagName === 'P' && first.textContent?.match(/(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4}|\d{2})\b/);
+			if (match) first?.remove();
+			const date = match ? [match[3].length === 2 ? '20' + match[3] : match[3], match[2].padStart(2, '0'), match[1].padStart(2, '0')].join('-') : '';
+			return { date, day, full: formatDishes(doc.body.innerHTML) };
+		});
+	}
+
+	function formatDishes(html: string) {
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+		for (const p of doc.body.querySelectorAll('p')) {
+			const match = p.textContent?.match(timeRange);
+			if (match) {
+				p.textContent = match[0];
+				p.classList.add('menu-hours');
+			}
 		}
+		return doc.body.innerHTML;
 	}
 
-	// Runs both cleanup passes on a day's "full" HTML.
-	function prepareDayHtml(full: string): { date: string | null; html: string } {
-		const { date, html } = extractLeadingDate(full);
-		return { date, html: markHoursParagraphs(html) };
+	$: campusDay = clock.day;
+	$: menu = menuFeed($locale, campusDay, reload);
+	$: week = prepareWeek($menu.days ?? []);
+	$: published = new Map(week.filter((entry) => entry.date).map((entry) => [entry.date, entry.day]));
+	$: weekday = (new Date(clock.day + 'T12:00Z').getUTCDay() + 6) % 7;
+	$: today = published.get(clock.day) ?? (!week[weekday]?.date ? week[weekday]?.day : undefined);
+	$: dishes = meals.map((meal) => formatDishes(today?.[meal] || ''));
+	$: schedule = meals.map((meal) => serviceHours(meal, today?.[meal]));
+	$: servingIndex = schedule.findIndex(([start, end]) => clock.minute >= start && clock.minute < end);
+	$: nextIndex = schedule.findIndex(([start]) => start > clock.minute);
+	$: defaultIndex = servingIndex >= 0 ? servingIndex : nextIndex >= 0 ? nextIndex : 2;
+	$: activeMeal = pickedMeal ?? meals[defaultIndex];
+	$: closedForHolidays = $menu.clubOpen === false;
+	$: serving = servingIndex >= 0 && !closedForHolidays;
+	$: boundary = serving ? schedule[servingIndex][1] : schedule[nextIndex >= 0 ? nextIndex : 0][0];
+	$: statusMessage = closedForHolidays ? $t('menu.closedForHolidays') :
+		$t(serving ? 'menu.closesAt' : 'menu.opensAt', { time: hourLabel(boundary) });
+	$: month = Number(clock.day.slice(5, 7));
+	$: seasonalEmoji = month === 12 || month === 1 ? '🎄' : month >= 3 && month <= 5 ? '🐰' : '🏖️';
+
+	function initSwiper(node: SwiperContainer) {
+		Object.assign(node, { initialSlide: meals.indexOf(activeMeal), autoHeight: true, spaceBetween: 16, observer: true, observeSlideChildren: true });
+		node.initialize();
+		const onSwipe = () => {
+			const selected = meals[node.swiper.activeIndex];
+			if (selected && selected !== activeMeal) pickedMeal = selected;
+		};
+		node.addEventListener('swiperslidechange', onSwipe);
+		return { destroy: () => node.removeEventListener('swiperslidechange', onSwipe) };
 	}
-
-	// Applies prepareDayHtml() across a week and assigns both cafeteriaData and
-	// cafeteriaDates together, so Svelte only sees one update per array.
-	function applyWeekHtml(days: MenuDay[]) {
-		const prepared = days.map((day) => prepareDayHtml(day.full));
-		cafeteriaData = prepared.map((p) => p.html);
-		cafeteriaDates = prepared.map((p) => p.date);
+	$: if (swiper?.swiper && swiper.swiper.activeIndex !== meals.indexOf(activeMeal)) swiper.swiper.slideTo(meals.indexOf(activeMeal));
+	async function resizeSlides(node: SwiperContainer, _dishes: string[]) {
+		await tick();
+		if (node?.isConnected) node.swiper?.updateAutoHeight(0);
 	}
+	$: if (swiper) resizeSlides(swiper, dishes);
 
-	// Switch the swiper to the tapped meal tab
-	function handleSegmentChange(key: string | number | undefined) {
-		if (typeof key !== 'string') return;
-		activeMealKey = key;
-		const idx = mealTabs.indexOf(key);
-		const swiperEl = document.querySelector('swiper-container') as any;
-		if (idx >= 0 && swiperEl?.swiper) {
-			swiperEl.swiper.slideTo(idx);
-		}
-	}
-
-	// Determine today's index (0 for Monday, 6 for Sunday)
-	const date = new Date();
-	let today = date.getDay();
-	// Convert from Sunday=0, Monday=1 to Monday=0, Sunday=6
-	today = today === 0 ? 6 : today - 1;
-	let today_weekday = date.toLocaleDateString(undefined, { weekday: 'long' });
-
-	const hours = date.getHours();
-	const mins = date.getMinutes();
-	let message = ''; // Cafeteria status message
-	let now = ''; // Current meal
-	let next = ''; // Next meal
-	let color = 'success';
-	let closedForHolidays = false;
-
-	// Seasonal emoji shown when the cafeteria is closed for holidays
-	const month = date.getMonth(); // 0 = January, 11 = December
-	let seasonalEmoji = '🏖️';
-	if (month === 6 || month === 7) {
-		seasonalEmoji = '🏖️'; // July - August
-	} else if (month === 11 || month === 0) {
-		seasonalEmoji = '🎄'; // December - January
-	} else if (month === 2 || month === 3 || month === 4) {
-		seasonalEmoji = '🐰'; // March - May
-	}
-		
-	// Determine cafeteria status based on current time
-	// Now we stay on today's menu all day until midnight
-	// Open hours: 08:30-10:30 breakfast, 12:30-16:30 lunch, 18:00-21:00 dinner
-	let tempClosed = false;
-	const totalMinutes = hours * 60 + mins;
-	if (totalMinutes >= 510 && totalMinutes < 630) {
-		// 08:30 - 10:30
-		message = $t('menu.morning_open');
-		now = $t('menu.breakfast');
-		next = $t('menu.lunch');
-		defaultSlideIndex = 0; // Show breakfast
-		tempClosed = false;
-	} else if (totalMinutes >= 630 && totalMinutes < 750) {
-		// 10:30 - 12:30
-		message = $t('menu.morning_closed');
-		color = 'danger';
-		now = $t('menu.lunch');
-		next = $t('menu.dinner');
-		defaultSlideIndex = 1; // Show lunch
-		tempClosed = true;
-	} else if (totalMinutes >= 750 && totalMinutes < 990) {
-		// 12:30 - 16:30
-		message = $t('menu.midday_open');
-		now = $t('menu.lunch');
-		next = $t('menu.dinner');
-		defaultSlideIndex = 1; // Show lunch
-		tempClosed = false;
-	} else if (totalMinutes >= 990 && totalMinutes < 1080) {
-		// 16:30 - 18:00
-		message = $t('menu.midday_closed');
-		color = 'danger';
-		now = $t('menu.dinner');
-		next = '';
-		defaultSlideIndex = 2; // Show dinner
-		tempClosed = true;
-	} else if (totalMinutes >= 1080 && totalMinutes < 1260) {
-		// 18:00 - 21:00
-		message = $t('menu.evening_open');
-		now = $t('menu.dinner');
-		next = '';
-		defaultSlideIndex = 2; // Show dinner
-		tempClosed = false;
-	} else if (totalMinutes >= 1260) {
-		// 21:00 - 24:00 (stay on today's dinner until midnight)
-		message = $t('menu.evening_closed');
-		color = 'danger';
-		now = $t('menu.dinner');
-		next = '';
-		tempClosed = true;
-		defaultSlideIndex = 2; // Show dinner
-	} else {
-		// 00:00 - 08:30 (before breakfast opens)
-		message = $t('menu.evening_closed');
-		color = 'danger';
-		now = $t('menu.breakfast');
-		next = $t('menu.lunch');
-		tempClosed = true;
-		defaultSlideIndex = 0; // Show breakfast
-	}
-
-	title = $t('menu.todaysMenu');
-
-	$: menu = getMenu($locale);
-
-	// Days currently rendered; the cached copy is replaced when the fresh one arrives
-	let appliedDays: MenuDay[] | null = null;
-	$: if ($menu.days && $menu.days !== appliedDays) applyMenu($menu.days);
-
-	function applyMenu(days: MenuDay[]) {
-		applyWeekHtml(days);
-		breakfastData = markHoursParagraphs(days[today]?.breakfast || '');
-		lunchData = markHoursParagraphs(days[today]?.lunch || '');
-		dinnerData = markHoursParagraphs(days[today]?.dinner || '');
-		appliedDays = days;
-	}
-
-	function formatDate(date: Date){
-		//Format date object into dd/mm/yyyy
-		return  String(date.getDate()).padStart(2, '0') + '/' +
-				String(date.getMonth() + 1).padStart(2, '0') + '/' +
-				date.getFullYear();
-	}
-
-	type CrowdLevel = 'quiet' | 'moderate' | 'busy' | 'crowded';
-	const CROWD_COLORS: Record<CrowdLevel, string> = {
-		quiet: 'success',
-		moderate: 'warning',
-		busy: 'orange',
-		crowded: 'danger'
-	};
-
-	const CROWD_PERSONS: Record<CrowdLevel, number> = { quiet: 1, moderate: 2, busy: 3, crowded: 4 };
+	const CROWD_COLORS = { quiet: 'success', moderate: 'warning', busy: 'orange', crowded: 'danger' } as const;
+	type CrowdLevel = keyof typeof CROWD_COLORS;
 	const CROWD_LEVELS = Object.keys(CROWD_COLORS) as CrowdLevel[];
-
-	// null = unknown, closed or failed to load: the chip is hidden
 	let crowdLevel: CrowdLevel | null = null;
-
 	async function loadCrowd() {
 		try {
 			const response = await fetch(`${appConfig.crowd.apiBase}?place_code=dining-auth`);
-			if (!response.ok) throw new Error(`HTTP ${response.status}`);
-			const { level } = await response.json();
-			// const level = "crowded"; // Hardcoded for testing; replace with the line above in production
-			crowdLevel = level in CROWD_COLORS ? (level as CrowdLevel) : null;
-		} catch (error) {
-			console.error('Failed to fetch crowd level:', error);
+			const level = response.ok ? (await response.json()).level : null;
+			crowdLevel = CROWD_LEVELS.includes(level) ? level : null;
+		} catch {
 			crowdLevel = null;
 		}
 	}
 
-	onMount(loadCrowd);
-
-	// Initialize swiper when data is loaded
-	$: if (appliedDays && typeof window !== 'undefined') {
-		// Wait for the DOM to be ready and data to be loaded
-		setTimeout(() => {
-			const swiperEl = document.querySelector('swiper-container') as any;
-			if (swiperEl && swiperEl.swiper) {
-				// Update existing swiper
-				swiperEl.swiper.update();
-				swiperEl.swiper.slideTo(defaultSlideIndex);
-				activeMealKey = mealTabs[defaultSlideIndex];
-			} else if (swiperEl) {
-				// Initialize swiper with custom configuration
-				const swiperParams = {
-					pagination: {
-						clickable: true,
-					},
-					spaceBetween: 20,
-					initialSlide: defaultSlideIndex,
-					autoHeight: true, // Enable auto-height to adjust to content
-				};
-
-				Object.assign(swiperEl, swiperParams);
-				swiperEl.initialize();
-				activeMealKey = mealTabs[defaultSlideIndex];
-			}
-
-			// Keep the meal segment control in sync when the user swipes manually
-			if (swiperEl && !swiperEl.__mealSyncBound) {
-				swiperEl.__mealSyncBound = true;
-				swiperEl.addEventListener('swiperslidechange', (e: any) => {
-					const idx = e.detail?.[0]?.activeIndex;
-					if (typeof idx === 'number' && mealTabs[idx]) {
-						activeMealKey = mealTabs[idx];
-					}
-				});
-			}
-		}, 100);
-	}
-
-	$: closedForHolidays = $menu.clubOpen === false;
-	$: statusMessage = closedForHolidays ? $t('menu.closedForHolidays') : message;
-	$: statusColor = closedForHolidays ? 'danger' : color;
-	$: todayKey = today_weekday.toLowerCase();
+	onMount(() => {
+		const refreshClock = () => {
+			const next = campusTime();
+			if (next.day !== clock.day) pickedMeal = null;
+			if (next.day !== clock.day || next.minute !== clock.minute) clock = next;
+		};
+		loadCrowd();
+		const timer = window.setInterval(refreshClock, 15000);
+		document.addEventListener('visibilitychange', refreshClock);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', refreshClock);
+		};
+	});
 </script>
 
 <ion-page>
-    <ion-header collapse="condense" mode="ios">
-        <ion-toolbar mode="md">
-            <ion-title size="large">{$t('menu.title')}</ion-title>
-			{#if crowdLevel && !closedForHolidays && !tempClosed}
-				<ion-chip
-					slot="end"
-					color={CROWD_COLORS[crowdLevel]}
-					id="crowdness-chip"
-					aria-label={$t(`crowd.${crowdLevel}.label`)}
-				>
-					{#each Array(CROWD_PERSONS[crowdLevel]) as _}
-						<ion-icon style="font-size:1.3rem;" icon={allIonicIcons.man}></ion-icon>
-					{/each}
-				</ion-chip>
-			{/if}
-        </ion-toolbar>
-    </ion-header>	
-	{#if crowdLevel && !closedForHolidays && !tempClosed}
-		<ion-popover class="crowd-popover" trigger="crowdness-chip" triggerAction="click">
+	<ion-header mode="ios">
+		<ion-toolbar mode="md">
+			<ion-title>{$t('menu.title')}</ion-title>
+			<button class="reserve" slot="end" on:click={() => planner.open(activeMeal)}>
+				<ion-icon icon={allIonicIcons.calendarOutline} />{$t('menu.reserve')}
+			</button>
+		</ion-toolbar>
+	</ion-header>
+	{#if crowdLevel && !closedForHolidays && serving}
+		<ion-popover class="crowd-popover" trigger="crowdness-chip">
 			<div class="crowd-card">
 				<div class="crowd-header">
 					<ion-icon
@@ -323,132 +148,134 @@
 			</div>
 		</ion-popover>
 	{/if}
-    <ion-content style="padding-top:0;">
-		{#if $menu.status === 'loading'}
-			<MenuSkeleton />
-		{:else if $menu.status === 'error'}
-			<p>{$menu.error}</p>
-		{:else}
-				<div class="status-wrap">
-					{#if $menu.stale}
-						<div class="status-card status-warning">
-							<ion-icon icon={allIonicIcons.cloudOfflineOutline} />
-							<span class="status-message">{$t('menu.showingCachedData') || 'Showing cached data'}</span>
-						</div>
-					{:else}
-						<div class="status-card status-{statusColor}">
-							<ion-icon icon={statusColor === 'success' ? allIonicIcons.checkmarkCircleOutline : allIonicIcons.closeCircleOutline} />
-							<span class="status-message">{statusMessage}</span>
-						</div>
-					{/if}
+	<ion-content>
+		<main>
+			<div class="live-row">
+				<div class="live-state">
+					<span class="live-label"><i class:serving></i>{$t($menu.status === 'ready' && !$menu.stale ? 'menu.liveNow' : 'menu.scheduled')}</span>
+					<span>{statusMessage}</span>
 				</div>
-
-				<div style="margin-bottom: 5rem;">
-					{#if !closedForHolidays}
-					<ion-card>
-							<div class="meal-tabs">
-								<ion-segment value={activeMealKey} mode="ios" on:ionChange={(e) => handleSegmentChange(e.detail.value)}>
-									{#each mealTabs as tabKey, i}
-										<ion-segment-button value={tabKey}>
-											<ion-icon icon={mealIcons[i]} />
-											<ion-label>{$t(`menu.${tabKey}`)}</ion-label>
-											{#if i === defaultSlideIndex && !tempClosed}
-												<span class="now-dot" aria-label={$t('menu.now')} />
-											{/if}
-										</ion-segment-button>
-									{/each}
-								</ion-segment>
+				{#if crowdLevel && serving}
+					<button id="crowdness-chip" class="crowd-button" aria-label={$t('crowd.' + crowdLevel + '.label')}>
+						<ion-icon icon={allIonicIcons.peopleOutline} />{$t('crowd.' + crowdLevel + '.label')}
+					</button>
+				{/if}
+			</div>
+			<section aria-labelledby="today-heading">
+				<div class="section-title">
+					<h1 id="today-heading">{$t('menu.todaysMenu')}</h1>
+					<span>{dayLabel(clock.day, $locale, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+				</div>
+				{#if $menu.stale}
+					<p class="cached"><ion-icon icon={allIonicIcons.cloudOfflineOutline} />{$t('menu.showingCachedData')}</p>
+				{/if}
+				<ion-card class="today-card">
+					{#if closedForHolidays}
+						<div class="empty"><span aria-hidden="true">{seasonalEmoji}</span><p>{statusMessage}</p></div>
+					{:else}
+						<div class="meal-tabs" role="group" aria-labelledby="today-heading">
+							{#each meals as meal, i}
+								<button class:active={activeMeal === meal} aria-pressed={activeMeal === meal} on:click={() => pickedMeal = meal}>
+									<ion-icon icon={mealIcons[i]} />{$t('menu.' + meal)}
+									{#if servingIndex === i}<i class="serving" aria-label={$t('menu.now')}></i>{/if}
+								</button>
+							{/each}
+						</div>
+						{#if $menu.status === 'loading'}
+							<div class="placeholder" aria-label={$t('menu.loading')} aria-busy="true">
+								<ion-skeleton-text animated style="width: 36%"/><ion-skeleton-text animated style="width: 80%"/>
 							</div>
-							<ion-card-content class="swiper-card-content">
-								<swiper-container
-								init="false"
-								pagination="true"
-								pagination-clickable="true"
-								space-between="20">
-									<!-- Breakfast Slide -->
-									<swiper-slide>
+						{:else if $menu.status === 'error'}
+							<div class="placeholder"><p>{$t('menu.feedError')}</p><button class="retry" on:click={() => reload++}>{$t('settings.retry')}</button></div>
+						{:else}
+							<swiper-container init="false" bind:this={swiper} use:initSwiper>
+								{#each meals as _, i}
+									<swiper-slide aria-hidden={activeMeal !== meals[i]}>
 										<div class="meal-slide">
-											<div class="formatted-menu">{@html breakfastData}</div>
+											{#if dishes[i]}<div class="formatted-menu">{@html dishes[i]}</div>
+											{:else}<p>{$t('menu.unpublished')}</p>{/if}
 										</div>
 									</swiper-slide>
-									<!-- Lunch Slide -->
-									<swiper-slide>
-										<div class="meal-slide">
-											<div class="formatted-menu">{@html lunchData}</div>
-										</div>
-									</swiper-slide>
-									<!-- Dinner Slide -->
-									<swiper-slide>
-										<div class="meal-slide">
-											<div class="formatted-menu">{@html dinnerData}</div>
-										</div>
-									</swiper-slide>
-								</swiper-container>
-							</ion-card-content>
-						</ion-card>
-					{:else}
-						<div class="empty-state">
-							<div class="empty-state-emoji">{seasonalEmoji}</div>
-							<!-- <p class="empty-state-message">{message}</p> -->
-						</div>
+								{/each}
+							</swiper-container>
+						{/if}
 					{/if}
-			<!-- </div> -->
-
-				<!-- &nbsp; -->
-				
-				<h2 class="ion-padding-vertical">
-					{$t('menu.week')}
-				</h2>
-				<ion-accordion-group expand="inset" value={closedForHolidays? undefined: todayKey}>
-					{#each weekDays as day, i}
-						<ion-accordion value={day}>
-							<ion-item slot="header">
-								<ion-label>{$t('menu.' + day)}{#if cafeteriaDates[i]}<span class="day-date">{cafeteriaDates[i]}</span>{/if}</ion-label>
-								{#if cafeteriaDates[i] == formatDate(new Date())}<ion-badge class="today-badge">{$t('menu.today')}</ion-badge>{/if}
-							</ion-item>
-							<div class="formatted-menu-acc" slot="content">{@html cafeteriaData[i]}</div>
-						</ion-accordion>
-					{/each}
-				</ion-accordion-group>
-				</div>
-		{/if}
+				</ion-card>
+			</section>
+			{#if week.length}
+				<section aria-labelledby="week-heading">
+					<div class="section-title"><h2 id="week-heading">{$t('menu.week')}</h2><ion-icon icon={allIonicIcons.calendarOutline} /></div>
+					<ion-accordion-group expand="inset">
+						{#each weekDays as day, i}
+							<ion-accordion value={day}>
+								<ion-item slot="header">
+									<ion-label>{$t('menu.' + day)}</ion-label>
+									{#if week[i]?.date === clock.day}<span class="today-badge">{$t('menu.today')}</span>{/if}
+									{#if week[i]?.date}<span class="day-date">{dayLabel(week[i].date, $locale, { day: 'numeric', month: 'short' })}</span>{/if}
+								</ion-item>
+								<div class="formatted-menu-acc" slot="content">
+									{#if week[i]?.full}{@html week[i].full}{:else}{$t('menu.unpublished')}{/if}
+								</div>
+							</ion-accordion>
+						{/each}
+					</ion-accordion-group>
+				</section>
+			{/if}
+		</main>
 	</ion-content>
+	<ReservationPlanner bind:this={planner} {clock} {published} closed={closedForHolidays} />
 </ion-page>
 
 <style>
-	/* Children align to the page gutter; none add their own inset. */
-	ion-content {
-		--padding-start: var(--app-page-gutter);
-		--padding-end: var(--app-page-gutter);
-	}
-
-	ion-content :global(ion-card),
-	ion-content :global(ion-accordion-group) {
-		margin-inline: 0;
-	}
-
-	/* The header sits outside ion-content, so it spans the screen already. */
 	ion-toolbar {
-		--padding-start: var(--app-page-gutter);
-		--padding-end: var(--app-page-gutter);
+		--padding-start: var(--app-page-gutter); --padding-end: var(--app-page-gutter);
+		--min-height: 3.75rem;
 	}
-
-	ion-title {
-		padding-inline: 0;
+	ion-title { padding-inline: 0; font-size: 1.15rem; font-weight: 650; }
+	button { font: inherit; cursor: pointer; }
+	button:focus-visible { outline: 2px solid var(--ion-color-primary); outline-offset: -2px; }
+	.reserve, .crowd-button, .live-label, .live-row, .live-state, .cached, .section-title, .meal-tabs button {
+		display: flex; align-items: center;
 	}
-
-	#crowdness-chip {
-		margin-inline: 0;
+	.reserve {
+		gap: .4rem; min-height: 44px; margin-block: .3rem; padding: 0 .85rem;
+		border-radius: .8rem; color: var(--app-color-blue-dark); background: var(--app-color-blue);
+		font-size: .88rem; font-weight: 650;
 	}
-
-	.swiper-card-content {
-		padding: 0 !important;
-	}
-
-	#crowdness-chip ion-icon {
-		margin: 0 -0.2rem;
-	}
-
+	.reserve ion-icon, .crowd-button ion-icon { font-size: 1.1rem; }
+	main { max-width: 46rem; margin: auto; padding: .85rem var(--app-page-gutter) 5rem; }
+	.live-row { justify-content: space-between; gap: .5rem; flex-wrap: wrap; padding-bottom: .85rem; border-bottom: 1px solid var(--app-color-border); }
+	.live-state { flex-wrap: wrap; gap: .4rem .8rem; font-size: .83rem; }
+	.live-label { gap: .4rem; font-weight: 700; }
+	i { width: .45rem; height: .45rem; border-radius: 50%; display: inline-block; background: var(--ion-color-medium); }
+	i.serving { background: var(--app-color-green-dark); }
+	.crowd-button, .retry { color: var(--app-color-blue-dark); background: var(--app-color-blue); border-radius: .7rem; padding: .5rem .7rem; min-height: 44px; gap: .35rem; }
+	.section-title { justify-content: space-between; flex-wrap: wrap; gap: .4rem; margin: 1.4rem 0 .75rem; }
+	h1, h2 { margin: 0; font-weight: 700; line-height: 1.2; }
+	h1 { font-size: clamp(1.45rem, 4vw, 1.85rem); }
+	h2 { font-size: 1.17rem; }
+	.section-title span, .day-date { font-size: .82rem; }
+	.section-title ion-icon { color: var(--app-color-primary-dark); font-size: 1.25rem; }
+	ion-card.today-card, ion-accordion-group { margin: 0; }
+	ion-card.today-card { color: var(--ion-text-color, #222); }
+	.meal-tabs { display: flex; padding: .4rem; gap: .25rem; border-bottom: 1px solid var(--app-color-border); }
+	.meal-tabs button { flex: 1; justify-content: center; flex-wrap: wrap; gap: .3rem; min-height: 44px; padding: .4rem .15rem; background: transparent; color: inherit; border-radius: .7rem; font-size: .88rem; }
+	.meal-tabs button.active { background: var(--app-color-blue); color: var(--app-color-blue-dark); font-weight: 700; }
+	.meal-tabs ion-icon { font-size: 1.1rem; }
+	.meal-slide, .placeholder, .formatted-menu-acc { padding: 1rem 1.1rem; }
+	.meal-slide { min-width: 0; overflow-wrap: anywhere; }
+	.placeholder ion-skeleton-text { height: .9rem; margin-block: .7rem; }
+	.cached { gap: .4rem; margin: 0 0 .6rem; font-size: .85rem; }
+	.empty { text-align: center; padding: 1.5rem; }
+	.empty span { font-size: 3rem; }
+	.today-badge { margin: 0 .6rem; padding: .2rem .5rem; border-radius: 1rem; background: var(--app-color-blue); color: var(--app-color-blue-dark); font-size: .72rem; }
+	ion-accordion-group { overflow: hidden; border: 1px solid var(--app-color-border); border-radius: 1rem; }
+	ion-accordion-group ion-accordion { margin: 0; box-shadow: none; }
+	ion-accordion, .formatted-menu-acc { background: var(--app-color-surface); }
+	.formatted-menu-acc { border-top: 1px solid var(--app-color-border); }
+	swiper-container { width: 100%; }
+	.meal-slide :global(ul), .formatted-menu-acc :global(ul) { padding-inline-start: 1.25rem; }
+	.meal-slide :global(li), .formatted-menu-acc :global(li) { margin-block: .35rem; line-height: 1.5; }
 	.crowd-popover {
 		--width: 260px;
 		--border-radius: 1rem;
@@ -500,161 +327,7 @@
 		color: var(--ion-color-medium);
 	}
 
-	.empty-state {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		margin: 1.5rem 0 2rem 0;
-		padding: 2.5rem 1.5rem;
-		border-radius: 1.25rem;
-		background: var(--ion-color-light);
-	}
-
-	.empty-state-emoji {
-		font-size: 4.5rem;
-		line-height: 1;
-		width: 6.5rem;
-		height: 6.5rem;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		border-radius: 50%;
-		background: rgba(var(--ion-color-primary-rgb), 0.1);
-		margin-bottom: 1.25rem;
-	}
-
-	.empty-state-message {
-		margin: 0;
-		text-align: center;
-		color: var(--ion-color-medium);
-		font-size: 0.95rem;
-	}
-
-	.status-wrap {
-		display: flex;
-		justify-content: center;
-		padding-top: 0.75rem;
-		margin-bottom: 1rem;
-	}
-
-	.status-card {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.6rem;
-		max-width: 32rem;
-		padding: 0.6rem 0.9rem;
-		border-radius: 1rem;
-	}
-
-	.status-card ion-icon {
-		font-size: 1.35rem;
-		flex-shrink: 0;
-	}
-
-	.status-message {
-		font-weight: 600;
-		font-size: 0.9rem;
-	}
-
-	.status-success {
-		background: rgba(var(--ion-color-success-rgb), 0.12);
-		color: var(--ion-color-success);
-	}
-
-	.status-danger {
-		background: rgba(var(--ion-color-danger-rgb), 0.12);
-		color: var(--ion-color-danger);
-	}
-
-	.status-warning {
-		background: rgba(var(--ion-color-warning-rgb), 0.16);
-		color: var(--ion-color-warning-shade);
-	}
-
-	.status-warning .status-message {
-		font-weight: 500;
-		font-size: 0.85rem;
-	}
-
-	.meal-tabs {
-		padding: 0.6rem 0.6rem 0.5rem;
-		border-bottom: 1px solid rgba(var(--ion-color-medium-rgb), 0.15);
-	}
-
-	ion-segment-button {
-		--indicator-color: rgba(var(--ion-color-primary-rgb), 0.12);
-		min-height: 3.1rem;
-		position: relative;
-	}
-
-	ion-segment-button ion-icon {
-		font-size: 1.15rem;
-	}
-
-	.now-dot {
-		position: absolute;
-		top: 0.4rem;
-		right: 0.6rem;
-		width: 0.45rem;
-		height: 0.45rem;
-		border-radius: 50%;
-		background: var(--ion-color-success);
-	}
-
-	.today-badge {
-		margin-inline-start: 0.5rem;
-		font-size: 0.65rem;
-		border-radius: 999px;
-		--background: rgba(var(--ion-color-primary-rgb), 0.15);
-		--color: var(--ion-color-primary);
-	}
-
-	.day-date {
-		margin-left: 0.5rem;
-		font-size: 0.75rem;
-		font-weight: 400;
-		color: var(--ion-color-medium);
-	}
-
-	h2 {
-		color: var(--ion-color-medium);
-		justify-self: center;
-	}
-	
-	.meal-slide {
-		/* padding: 1.25rem 1.5rem; */
-		height: auto;
-		box-sizing: border-box;
-		width: 100%;
-		margin: 0.7rem 0.7rem;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		align-items: stretch;
-		border-radius: 12px;
-	}
-
-	ion-accordion-group ion-item {
-		background-color: var(--ion-color-light);
-	}
-
-	.formatted-menu-acc {
-		padding: 1rem;
-		background-color: var(--ion-color-light);
-	}
-
-	:global(.formatted-menu) {
-		width: 100%;
-		max-width: 100%;
-		min-width: 0;
-		box-sizing: border-box;
-		overflow-x: auto;
-		padding: 0.25rem 0.5rem 0.5rem 0.5rem;
-		margin: 0;
-	}
-
-	/* The meal name is already shown by the ion-segment tabs, so the API's own
+	/* The meal name is already shown by the meal tabs, so the API's own
 	   heading inside each swiper slide would just be a redundant repeat. */
 	:global(.meal-slide .formatted-menu > h2:first-of-type) {
 		display: none;
@@ -671,23 +344,13 @@
 	:global(.formatted-menu-acc h2:first-of-type) {
 		margin-top: 0 !important;
 	}
-/* 
-	:global(.formatted-menu-acc h2::after) {
-		content: '';
-		display: block;
-		width: 2.5rem;
-		height: 3px;
-		border-radius: 2px;
-		background: var(--ion-color-primary);
-		margin: 0.4rem auto 0;
-	} */
 
 	/* Section labels ("FIRST DISH", "SALAD", ...) as pill badges. Targeted by
 	   tag, not text, since the API returns the labels in whichever locale is active. */
 	:global(.formatted-menu h3),
 	:global(.formatted-menu-acc h3) {
 		background: rgba(var(--ion-color-primary-rgb), 0.12) !important;
-		color: var(--ion-color-primary) !important;
+		color: var(--app-color-blue-dark) !important;
 		border-radius: 0.6rem !important;
 		padding: 0.35rem 0.75rem !important;
 		display: flex !important;
@@ -697,13 +360,13 @@
 		letter-spacing: 0.03em;
 	}
 
-	/* Distribution-hours paragraphs, tagged client-side by markHoursParagraphs()
+	/* Distribution-hours paragraphs, tagged client-side by formatDishes()
 	   (the API sometimes splits the hours across more than one <p>, so this is
 	   matched by content - "is it just a time range?" - not just by position). */
 	:global(.formatted-menu p.menu-hours),
 	:global(.formatted-menu-acc p.menu-hours) {
 		background: rgba(var(--ion-color-medium-rgb), 0.15) !important;
-		color: var(--ion-color-medium) !important;
+		color: var(--ion-text-color, #333) !important;
 		border-left: none;
 		display: flex !important;
 		width: fit-content !important;
@@ -729,7 +392,7 @@
 		border-left: none;
 		padding: 0 0 0.2rem 0.1rem !important;
 		margin: 0.6rem 0 0.2rem 0 !important;
-		color: var(--ion-color-medium) !important;
+		color: var(--ion-text-color, #333) !important;
 		font-size: 0.75rem !important;
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
@@ -740,43 +403,4 @@
 		font-style: normal;
 	}
 
-	:global(.meal-title) {
-		font-size: 1.3rem;
-		font-weight: bold;
-		color: var(--ion-color-primary);
-		text-align: center;
-		margin-bottom: 1rem;
-		padding-bottom: 0.5rem;
-		border-bottom: 2px solid var(--ion-color-primary);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.5rem;
-	}
-
-	:global(.meal-title ion-icon) {
-		font-size: 1.5rem;
-	}
-
-	:global(swiper-container) {
-		width: 100%;
-		margin: 0 auto;
-		height: auto;
-		min-width: 0;
-		box-sizing: border-box;
-	}
-
-	:global(swiper-slide) {
-		display: flex;
-		align-items: stretch;
-		justify-content: center;
-		height: auto;
-		width: 100% !important;
-		min-width: 0;
-		box-sizing: border-box;
-	}
-
-	:global(.swiper-pagination-bullet) {
-		background: var(--ion-color-primary);
-	}
 </style>
