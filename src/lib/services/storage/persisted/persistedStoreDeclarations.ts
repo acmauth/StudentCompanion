@@ -10,6 +10,7 @@ import { webmailLoggedIn } from "$services/webmail/userCredsFlagStore";
 import { darkMode } from "$methods/app/darkMode";
 import { avatarStore } from "$methods/avatar/avatarStore";
 import { customCourses } from "$components/grades/degreeCalculator/customCourses";
+import { reservations } from "$services/reservations/persistedReservations";
 
 const persistedStores: CapacitorPersistedStore<any>[] = [
     darkMode,
@@ -24,6 +25,7 @@ const persistedStores: CapacitorPersistedStore<any>[] = [
     loginStore,
     avatarStore,
     customCourses,
+    reservations,
     // Add new stores here
 ];
 

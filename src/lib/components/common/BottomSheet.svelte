@@ -34,6 +34,8 @@
 
     export let initialBreakpoint: number = 0.5;
     export let breakpoints: number[] = [0, 0.5, 1];
+    /** Size the sheet to its content (ignores the breakpoints; the body scrolls past 90% of the screen) */
+    export let autoHeight: boolean = false;
     export let handleBehavior: 'none' | 'cycle' | undefined = undefined;
     export let keepContentsMounted: boolean = false;
 
@@ -49,9 +51,10 @@
 
 <ion-modal
     class="bottom-sheet"
+    class:auto-height={autoHeight}
     is-open={isOpen}
-    initial-breakpoint={initialBreakpoint}
-    {breakpoints}
+    initial-breakpoint={autoHeight ? 1 : initialBreakpoint}
+    breakpoints={autoHeight ? [0, 1] : breakpoints}
     handle-behavior={handleBehavior}
     keep-contents-mounted={keepContentsMounted}
     on:ionModalDidDismiss={handleDidDismiss}
@@ -82,9 +85,10 @@
             {/if}
         </div>
     </ion-header>
-    <ion-content force-overscroll class="sheet-body">
+    <!-- ion-content needs a fixed-height modal, so auto-height sheets use a plain scrolling div -->
+    <svelte:element this={autoHeight ? 'div' : 'ion-content'} force-overscroll class="sheet-body" class:sheet-body-auto={autoHeight}>
         <slot />
-    </ion-content>
+    </svelte:element>
 </ion-modal>
 
 <style>
@@ -176,6 +180,17 @@
         --padding-start: 1rem;
         --padding-end: 1rem;
         --padding-bottom: 2rem;
+    }
+
+    .bottom-sheet.auto-height {
+        --height: auto;
+    }
+
+    .sheet-body-auto {
+        max-height: calc(90vh - 5rem);
+        overflow-y: auto;
+        padding: 0 1rem calc(1.5rem + var(--ion-safe-area-bottom, 0px));
+        background: var(--ion-background-color, #fff);
     }
 
     :global(body.dark) .sheet-body {

@@ -6,6 +6,8 @@
 	import { getMenu, type MenuDay } from '$services/scrapers/menu/scraper';
 	import SubPageHeader from '$common/SubPageHeader.svelte';
 	import MenuSkeleton from '$components/menu/MenuSkeleton.svelte';
+	import MealReservations from '$components/menu/reservations/MealReservations.svelte';
+	import type { Meal } from '$services/reservations/types';
 	import { locale, t } from '$methods/i18n';
 	import appConfig from '$src/app.config';
 
@@ -23,9 +25,11 @@
 	const weekDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 	// Meal tabs shown above the swiper (index order matches the swiper slide order)
-	const mealTabs = ['breakfast', 'lunch', 'dinner'];
+	const mealTabs: Meal[] = ['breakfast', 'lunch', 'dinner'];
 	const mealIcons = [allIonicIcons.cafeOutline, allIonicIcons.restaurantOutline, allIonicIcons.moonOutline];
-	let activeMealKey = mealTabs[0];
+	// Filled variants mark the selected tab
+	const mealIconsActive = [allIonicIcons.cafe, allIonicIcons.restaurant, allIonicIcons.moon];
+	let activeMealKey: Meal = mealTabs[0];
 
 
 	const TIME_RANGE_RE = /\d{1,2}[:.]\d{2}\s*[–—-]\s*\d{1,2}[:.]\d{2}/;
@@ -87,9 +91,9 @@
 
 	// Switch the swiper to the tapped meal tab
 	function handleSegmentChange(key: string | number | undefined) {
-		if (typeof key !== 'string') return;
-		activeMealKey = key;
-		const idx = mealTabs.indexOf(key);
+		const idx = mealTabs.indexOf(key as Meal);
+		if (idx < 0) return;
+		activeMealKey = mealTabs[idx];
 		const swiperEl = document.querySelector('swiper-container') as any;
 		if (idx >= 0 && swiperEl?.swiper) {
 			swiperEl.swiper.slideTo(idx);
@@ -105,10 +109,8 @@
 
 	const hours = date.getHours();
 	const mins = date.getMinutes();
-	let message = ''; // Cafeteria status message
 	let now = ''; // Current meal
 	let next = ''; // Next meal
-	let color = 'success';
 	let closedForHolidays = false;
 
 	// Seasonal emoji shown when the cafeteria is closed for holidays
@@ -129,53 +131,42 @@
 	const totalMinutes = hours * 60 + mins;
 	if (totalMinutes >= 510 && totalMinutes < 630) {
 		// 08:30 - 10:30
-		message = $t('menu.morning_open');
 		now = $t('menu.breakfast');
 		next = $t('menu.lunch');
 		defaultSlideIndex = 0; // Show breakfast
 		tempClosed = false;
 	} else if (totalMinutes >= 630 && totalMinutes < 750) {
 		// 10:30 - 12:30
-		message = $t('menu.morning_closed');
-		color = 'danger';
 		now = $t('menu.lunch');
 		next = $t('menu.dinner');
 		defaultSlideIndex = 1; // Show lunch
 		tempClosed = true;
 	} else if (totalMinutes >= 750 && totalMinutes < 990) {
 		// 12:30 - 16:30
-		message = $t('menu.midday_open');
 		now = $t('menu.lunch');
 		next = $t('menu.dinner');
 		defaultSlideIndex = 1; // Show lunch
 		tempClosed = false;
 	} else if (totalMinutes >= 990 && totalMinutes < 1080) {
 		// 16:30 - 18:00
-		message = $t('menu.midday_closed');
-		color = 'danger';
 		now = $t('menu.dinner');
 		next = '';
 		defaultSlideIndex = 2; // Show dinner
 		tempClosed = true;
 	} else if (totalMinutes >= 1080 && totalMinutes < 1260) {
 		// 18:00 - 21:00
-		message = $t('menu.evening_open');
 		now = $t('menu.dinner');
 		next = '';
 		defaultSlideIndex = 2; // Show dinner
 		tempClosed = false;
 	} else if (totalMinutes >= 1260) {
 		// 21:00 - 24:00 (stay on today's dinner until midnight)
-		message = $t('menu.evening_closed');
-		color = 'danger';
 		now = $t('menu.dinner');
 		next = '';
 		tempClosed = true;
 		defaultSlideIndex = 2; // Show dinner
 	} else {
 		// 00:00 - 08:30 (before breakfast opens)
-		message = $t('menu.evening_closed');
-		color = 'danger';
 		now = $t('menu.breakfast');
 		next = $t('menu.lunch');
 		tempClosed = true;
@@ -274,30 +265,41 @@
 	}
 
 	$: closedForHolidays = $menu.clubOpen === false;
-	$: statusMessage = closedForHolidays ? $t('menu.closedForHolidays') : message;
-	$: statusColor = closedForHolidays ? 'danger' : color;
 	$: todayKey = today_weekday.toLowerCase();
+
+	// Header chip: a short status, then the crowd level while open. Hours are left out,
+	// since each meal's tab already shows them.
+	$: isOpen = !closedForHolidays && !tempClosed;
+	$: showCrowd = crowdLevel !== null && isOpen;
+	$: chipStatus = $menu.stale ? 'cached' : isOpen ? 'open' : 'closed';
+	$: chipColor =
+		chipStatus === 'cached' ? 'warning' : !isOpen ? 'danger' : crowdLevel ? CROWD_COLORS[crowdLevel] : 'success';
+	$: chipLabel = [$t(`menu.status.${chipStatus}`), showCrowd && crowdLevel ? $t(`crowd.${crowdLevel}.label`) : '']
+		.filter(Boolean)
+		.join(', ');
 </script>
 
 <ion-page>
     <ion-header collapse="condense" mode="ios">
         <ion-toolbar mode="md">
             <ion-title size="large">{$t('menu.title')}</ion-title>
-			{#if crowdLevel && !closedForHolidays && !tempClosed}
-				<ion-chip
-					slot="end"
-					color={CROWD_COLORS[crowdLevel]}
-					id="crowdness-chip"
-					aria-label={$t(`crowd.${crowdLevel}.label`)}
-				>
-					{#each Array(CROWD_PERSONS[crowdLevel]) as _}
-						<ion-icon style="font-size:1.3rem;" icon={allIonicIcons.man}></ion-icon>
-					{/each}
-				</ion-chip>
-			{/if}
+			<ion-chip slot="end" color={chipColor} id="crowdness-chip" aria-label={chipLabel}>
+				{#if chipStatus === 'cached'}
+					<ion-icon class="status-icon" icon={allIonicIcons.cloudOfflineOutline}></ion-icon>
+				{/if}
+				<ion-label class="status-label">{$t(`menu.status.${chipStatus}`)}</ion-label>
+				{#if showCrowd && crowdLevel}
+					<span class="crowd-persons">
+						{#each Array(CROWD_PERSONS[crowdLevel]) as _}
+							<ion-icon icon={allIonicIcons.man}></ion-icon>
+						{/each}
+					</span>
+				{/if}
+			</ion-chip>
         </ion-toolbar>
-    </ion-header>	
-	{#if crowdLevel && !closedForHolidays && !tempClosed}
+    </ion-header>
+	<!-- Crowd details only when the chip shows the crowd level -->
+	{#if showCrowd && crowdLevel}
 		<ion-popover class="crowd-popover" trigger="crowdness-chip" triggerAction="click">
 			<div class="crowd-card">
 				<div class="crowd-header">
@@ -324,33 +326,21 @@
 		</ion-popover>
 	{/if}
     <ion-content style="padding-top:0;">
+		<!-- Floating button, outside the menu states so passes stay reachable while the menu loads or fails -->
+		<MealReservations canReserve={!closedForHolidays} preferredMeal={activeMealKey} />
 		{#if $menu.status === 'loading'}
 			<MenuSkeleton />
 		{:else if $menu.status === 'error'}
 			<p>{$menu.error}</p>
 		{:else}
-				<div class="status-wrap">
-					{#if $menu.stale}
-						<div class="status-card status-warning">
-							<ion-icon icon={allIonicIcons.cloudOfflineOutline} />
-							<span class="status-message">{$t('menu.showingCachedData') || 'Showing cached data'}</span>
-						</div>
-					{:else}
-						<div class="status-card status-{statusColor}">
-							<ion-icon icon={statusColor === 'success' ? allIonicIcons.checkmarkCircleOutline : allIonicIcons.closeCircleOutline} />
-							<span class="status-message">{statusMessage}</span>
-						</div>
-					{/if}
-				</div>
-
-				<div style="margin-bottom: 5rem;">
+				<div class="page-body">
 					{#if !closedForHolidays}
 					<ion-card>
 							<div class="meal-tabs">
 								<ion-segment value={activeMealKey} mode="ios" on:ionChange={(e) => handleSegmentChange(e.detail.value)}>
 									{#each mealTabs as tabKey, i}
 										<ion-segment-button value={tabKey}>
-											<ion-icon icon={mealIcons[i]} />
+											<ion-icon icon={activeMealKey === tabKey ? mealIconsActive[i] : mealIcons[i]} />
 											<ion-label>{$t(`menu.${tabKey}`)}</ion-label>
 											{#if i === defaultSlideIndex && !tempClosed}
 												<span class="now-dot" aria-label={$t('menu.now')} />
@@ -389,7 +379,8 @@
 					{:else}
 						<div class="empty-state">
 							<div class="empty-state-emoji">{seasonalEmoji}</div>
-							<!-- <p class="empty-state-message">{message}</p> -->
+							<!-- The header chip only says "closed", so say why here -->
+							<p class="empty-state-message">{$t('menu.closedForHolidays')}</p>
 						</div>
 					{/if}
 			<!-- </div> -->
@@ -445,7 +436,23 @@
 		padding: 0 !important;
 	}
 
-	#crowdness-chip ion-icon {
+	.status-label {
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+
+	.status-icon {
+		font-size: 1.1rem;
+		margin: 0 0.3rem 0 0;
+	}
+
+	.crowd-persons {
+		display: flex;
+		margin-inline-start: 0.4rem;
+	}
+
+	.crowd-persons ion-icon {
+		font-size: 1.3rem;
 		margin: 0 -0.2rem;
 	}
 
@@ -530,62 +537,40 @@
 		font-size: 0.95rem;
 	}
 
-	.status-wrap {
-		display: flex;
-		justify-content: center;
-		padding-top: 0.75rem;
-		margin-bottom: 1rem;
+	/* clears the floating reservations button at the end of the page */
+	.page-body {
+		margin-bottom: 5rem;
 	}
 
-	.status-card {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.6rem;
-		max-width: 32rem;
-		padding: 0.6rem 0.9rem;
-		border-radius: 1rem;
-	}
-
-	.status-card ion-icon {
-		font-size: 1.35rem;
-		flex-shrink: 0;
-	}
-
-	.status-message {
-		font-weight: 600;
-		font-size: 0.9rem;
-	}
-
-	.status-success {
-		background: rgba(var(--ion-color-success-rgb), 0.12);
-		color: var(--ion-color-success);
-	}
-
-	.status-danger {
-		background: rgba(var(--ion-color-danger-rgb), 0.12);
-		color: var(--ion-color-danger);
-	}
-
-	.status-warning {
-		background: rgba(var(--ion-color-warning-rgb), 0.16);
-		color: var(--ion-color-warning-shade);
-	}
-
-	.status-warning .status-message {
-		font-weight: 500;
-		font-size: 0.85rem;
-	}
-
+	/* Strip and segment share the card's surface; only the selected tab is tinted. */
 	.meal-tabs {
-		padding: 0.6rem 0.6rem 0.5rem;
-		border-bottom: 1px solid rgba(var(--ion-color-medium-rgb), 0.15);
+		padding: 0.2rem;
+		padding-bottom: 0 !important;
+		border-bottom: 1px solid var(--app-color-border);
 	}
 
+	.meal-tabs ion-segment {
+		--background: transparent;
+	}
+
+	/* The selected tab is marked by a filled icon and a bold label in primary, not a fill */
 	ion-segment-button {
-		--indicator-color: rgba(var(--ion-color-primary-rgb), 0.12);
-		min-height: 3.1rem;
+		--color-checked: var(--ion-color-primary);
+		--indicator-color: transparent;
+		--indicator-box-shadow: none;
+		min-height: 3rem;
 		position: relative;
+	}
+
+	/* iOS hides the dividers beside the selected tab (its pill would cover them);
+	   with no pill they would just go missing, so keep them all visible */
+	ion-segment-button::before {
+		opacity: 1;
+	}
+
+	/* :global because Ionic adds this class at runtime; Svelte would prune it otherwise */
+	ion-segment-button:global(.segment-button-checked) ion-label {
+		font-weight: 700;
 	}
 
 	ion-segment-button ion-icon {
@@ -635,13 +620,15 @@
 		border-radius: 12px;
 	}
 
+	/* Week days are cards on the grey page: the app's card surface, like the menu card above.
+	   The host's background-color, since the theme forces ion-item's --background to transparent. */
 	ion-accordion-group ion-item {
-		background-color: var(--ion-color-light);
+		background-color: var(--app-color-surface);
 	}
 
 	.formatted-menu-acc {
 		padding: 1rem;
-		background-color: var(--ion-color-light);
+		background-color: var(--app-color-surface);
 	}
 
 	:global(.formatted-menu) {

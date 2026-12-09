@@ -31,6 +31,12 @@ async function getValidToken(authClient: OIDCClient): Promise<string> {
   return authClient.getItemFromStore('access_token');
 }
 
+// Access token for our own backends (e.g. the reservations API), which verify
+// the student's identity against the same OIDC provider.
+export async function getAccessToken(): Promise<string> {
+  return getValidToken(new OIDCClient(Config.auth));
+}
+
 async function oidcApiRequest(endpoint: string): Promise<Object> {
 
   const authClient = new OIDCClient(Config.auth);

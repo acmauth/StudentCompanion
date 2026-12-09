@@ -35,6 +35,12 @@ const appConfig = {
     crowd: {
         apiBase: "https://api.aristomate.auth.gr/crowd"
     },
+    reservations: {
+        apiBase: "https://api.aristomate.auth.gr/reserve",
+        // The endpoint is not live yet: requests are answered by an in-app mock
+        // server (services/reservations/mockServer.ts). Set to false once it is.
+        mock: true
+    },
     webmail: {
         server: "mail.auth.gr",
         port: '993',
