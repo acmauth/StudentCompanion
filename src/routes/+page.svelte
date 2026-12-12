@@ -7,6 +7,7 @@
 	import { loadPersistedStores } from '$services/storage/persisted/persistedStoreDeclarations';
 	import { App } from '@capacitor/app';
 	import { AuthExpiredError } from '$services/errors';
+	import { getHomePath } from '$services/authentication/OIDCClient';
 
 	function delay(ms: number) {
 		return new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,7 +45,7 @@
 		}
 
 		console.log("[src/routes/+page.svelte] Navigating to homepage");
-		goto('/pages/homepage');
+		goto(getHomePath());
 	});
 </script>
 

@@ -3,28 +3,40 @@ import { getLocale } from './lib/methods/i18n';
 
 const isMobile = Capacitor.isNativePlatform();
 const isProduction = process.env.NODE_ENV === 'production';
-const isIOS = isMobile && Capacitor.getPlatform() === 'ios';
 
 const appConfig = {
     isMobile: isMobile,
     isProduction: isProduction,
     isDevelopment: !isProduction,
-    isIOS: isIOS,
+    isIOS: isMobile && Capacitor.getPlatform() === 'ios',
     isWeb: !isMobile,
-    isAndroid: Capacitor.getPlatform() === 'android',
+    isAndroid: isMobile && Capacitor.getPlatform() === 'android',
     auth: {
-        authUrl: 'https://oauth2.it.auth.gr/auth',
-        userInfoUrl: 'https://universis-api.it.auth.gr/api/students/me/grades?$filter=courseExam/year%20eq%202002',
-        logoutUrl: 'https://oauth2.it.auth.gr/auth/realms/universis/protocol/openid-connect/logout',
-        realm: 'universis',
-        clientId: 'aristomate',
-        redirectUri: 'https://applink.aristomate.auth.gr/authsso/callback',
-        scope: 'students:read offline_access openid',
-        isMobile: isMobile,
-        // Use proxy for web
-        tokenUrl: isMobile ? undefined : 'https://applink.aristomate.auth.gr/api/auth/token',
-        isProduction: isProduction,
-        isIOS: isIOS
+        students: {
+            authUrl: 'https://oauth2.it.auth.gr/auth',
+            userInfoUrl: 'https://universis-api.it.auth.gr/api/students/me/grades?$filter=courseExam/year%20eq%202002',
+            logoutUrl: 'https://oauth2.it.auth.gr/auth/realms/universis/protocol/openid-connect/logout',
+            realm: 'universis',
+            clientId: 'aristomate',
+            redirectUri: 'https://applink.aristomate.auth.gr/authsso/callback',
+            scope: 'students:read offline_access openid',
+            tokenUrl: isMobile ? undefined : 'https://applink.aristomate.auth.gr/api/auth/token',
+            // Universis endpoint (relative to universis.api) for the logged in user's profile
+            profileEndpoint: 'Students/me',
+            homePath: '/pages/students/homepage',
+        },
+        faculty: {
+            authUrl: 'https://oauth2.it.auth.gr/auth',
+            userInfoUrl: 'https://universis-api.it.auth.gr/api/instructors/me/currentExams',
+            logoutUrl: 'https://oauth2.it.auth.gr/auth/realms/universis/protocol/openid-connect/logout',
+            realm: 'universis',
+            clientId: 'aristomate-faculty',
+            redirectUri: 'https://faculty.aristomate.auth.gr/authsso/callback',
+            scope: 'teachers:read offline_access openid',
+            tokenUrl: isMobile ? undefined : 'https://applink.aristomate.auth.gr/api/auth/token',
+            profileEndpoint: 'instructors/me',
+            homePath: '/pages/faculty/homepage',
+        },
     },
     universis: {
         api: 'https://universis-api.it.auth.gr/api'

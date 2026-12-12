@@ -1,10 +1,16 @@
 import { neoUniversisGet } from "$services/dataService"
 import { avatarStore } from "$methods/avatar/avatarStore";
 import { first, defaultColors } from "$methods/avatar/registry";
+import { getAuthClient } from "$services/authentication/OIDCClient";
+import appConfig from "$src/app.config";
 
 export async function initAvatar(){
+    // Runs after a successful login, so the tenant is persisted
+    const tenant = getAuthClient()?.tenant;
+    if (!tenant) throw new Error('No tenant found');
+
     let personalData = await neoUniversisGet(
-			'Students/me'
+			appConfig.auth[tenant].profileEndpoint
 		);
     
     const male = personalData.person.gender == 'Α';

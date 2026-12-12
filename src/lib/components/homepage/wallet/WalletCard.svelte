@@ -210,7 +210,7 @@
 				</div>
 			</div>
 
-			<div class="stats-container" on:click={()=>{goto("/pages/grades")}} aria-hidden>
+			<div class="stats-container" on:click={()=>{goto("/pages/students/grades")}} aria-hidden>
 				<ProgressCircle value={passedPct} rightValue="{passedPct}%" rightDesc={$t('homepage.passed')} />
 				<ProgressGauge value={(average / 10) * 100} rightValue="{(average).toFixed(2)}" rightDesc={$t('homepage.average')} centerLabel={""} trend={trend} />
 			</div>

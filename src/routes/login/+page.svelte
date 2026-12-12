@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
-	import OIDCClient from '$services/authentication/OIDCClient';
+	import { getAuthClient, type Tenant } from '$services/authentication/OIDCClient';
 	import { App } from '@capacitor/app';
 	import { handleLogin, handleCallback, handleLogout } from './login';
 	import Config from "$src/app.config"
@@ -12,8 +12,8 @@
 	import { t, changeLocale } from '$methods/i18n';
   	import { invalidateAuth } from '$services/authentication/logOut';
 
-  // Initialize OIDC client
-  const authClient = new OIDCClient(Config.auth);
+	let hiddenFacultyLogintimer = 0;
+	$: {if(hiddenFacultyLogintimer==10){hiddenFacultyLogintimer = 0;onLoginClick('faculty');}}
 
   let loading = false;
   let error = '';
@@ -30,6 +30,18 @@
     }, 8000);
   }
 
+  async function processCallback(url: string) {
+    loading = true;
+    startCallbackTimeout();
+    try {
+      await handleCallback(url);
+    } catch (err) {
+      // Login failed (e.g. invalid_scope), offer retry immediately instead of waiting for the timeout
+      if (retryTimer) clearTimeout(retryTimer);
+      showRetry = true;
+    }
+  }
+
   async function tryAgain() {
     if (retryTimer) clearTimeout(retryTimer);
     showRetry = false;
@@ -38,10 +50,10 @@
     goto('/login');
   }
 
-  async function onLoginClick() {
+  async function onLoginClick(tenant: Tenant) {
     loading = true;
     try {
-      await handleLogin();
+      await handleLogin(tenant);
 	  loading = false;
     } catch (err) {
       loading = false;
@@ -54,10 +66,11 @@
       pageLoaded = true;
     }, 100);
 
-    // Check if already authenticated
-    isAuthenticated = authClient.isAuthenticated();
+    // Check if already authenticated (no persisted tenant means no session)
+    const authClient = getAuthClient();
+    isAuthenticated = !!authClient?.isAuthenticated();
     
-    if (isAuthenticated) {
+    if (authClient && isAuthenticated) {
       try {
         userInfo = await authClient.getUserInfo();
       } catch (err) {
@@ -69,9 +82,7 @@
 
     // Handle callback from OAuth server (web)
     if ($page.url.searchParams.has('code') || $page.url.searchParams.has('error')) {
-		loading = true;
-		startCallbackTimeout();
-      	await handleCallback($page.url.href);
+      	await processCallback($page.url.href);
     }
 
     // Handle callback from deep link (mobile)
@@ -79,9 +90,7 @@
       App.addListener('appUrlOpen', async (event) => {
         if (event.url.includes('authsso/callback')) {
 		  console.log('[routes/login] Handling deep link callback:', event.url);
-		  loading = true;
-		  startCallbackTimeout();
-          await handleCallback(event.url);
+          await processCallback(event.url);
         }
       });
     }
@@ -111,15 +120,28 @@
 						<strong>Error:</strong> {error}
 					</div>
 				{/if}
-
-				<!-- Login Button -->
-				<ion-button class="login-button" on:click={onLoginClick} expand="block" disabled={loading} aria-hidden>
-					{#if loading}
-						<ion-spinner name="crescent" class="button-spinner" />
-					{:else}
-						{$t('login.connection')}
+				
+				<div class="login-btn-group">
+					<!-- Login Button Students -->
+					<ion-button class="login-button" on:click={() => onLoginClick('students')} expand="block" disabled={loading} aria-hidden>
+						{#if loading}
+							<ion-spinner name="crescent" class="button-spinner" />
+						{:else}
+							{$t('login.connection_student')}
+						{/if}
+					</ion-button>
+					{#if Config.isDevelopment} 
+					<!-- TODO: Remove for release -->
+						<!-- Login Button Faculty -->
+						<ion-button class="login-button" on:click={() => onLoginClick('faculty')} expand="block" disabled={loading} aria-hidden>
+							{#if loading}
+								<ion-spinner name="crescent" class="button-spinner" />
+							{:else}
+								{$t('login.connection_faculty')}
+							{/if}
+						</ion-button>
 					{/if}
-				</ion-button>
+				</div>
 
 				{#if showRetry}
 					<ion-button aria-hidden class="retry-button" on:click={tryAgain} expand="block" fill="outline">
@@ -131,7 +153,7 @@
 			<!-- Footer -->
 			<div class="footer">
 				<div class="footer-content">
-					<img src={AuthLogoWhite} alt="AUTH Logo" class="university-logo" />
+					<img src={AuthLogoWhite} alt="AUTH Logo" class="university-logo" on:click={()=>{hiddenFacultyLogintimer+=1;}} aria-hidden/>
 					<p class="footer-text">
 						{$t('login.poweredBy')}<br />
 						<strong>{$t('login.university')}</strong>
@@ -295,6 +317,13 @@
 		margin-bottom: 40px;
 		filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.15));
 		animation: float 3s ease-in-out infinite;
+	}
+
+	.login-btn-group{
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 1rem;
 	}
 
 	@keyframes float {

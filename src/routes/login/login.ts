@@ -1,12 +1,7 @@
-import { Capacitor } from "@capacitor/core";
 import { goto } from "$app/navigation";
-import OIDCClient from "$services/authentication/OIDCClient";
-import Config from "$src/app.config";
+import { getAuthClient, getHomePath, type Tenant } from "$services/authentication/OIDCClient";
 import hooks from '$services/authentication/loginHooks/hooks';
 
-
-// Initialize OIDC client
-export const authClient = new OIDCClient(Config.auth);
 
 let error = '';
 let userInfo: any = null;
@@ -16,6 +11,10 @@ export async function handleCallback(url: string) {
     error = '';
     
     try {
+      // Tenant was persisted by login() before the redirect
+      const authClient = getAuthClient();
+      if (!authClient) throw new Error('No tenant found for login callback');
+
       const tokens = await authClient.handleCallback(url);
       // console.log('Login successful', tokens);
 
@@ -29,19 +28,21 @@ export async function handleCallback(url: string) {
       await hooks();
 
       //Redirect with clear url
-      goto('/pages/homepage', { replaceState: true });
+      goto(getHomePath(), { replaceState: true });
     } catch (err) {
       console.error('Login failed:', err);
       error = err.message || 'Authentication failed';
       isAuthenticated = false;
+      // Let the login page react (e.g. show the retry button)
+      throw err;
     }
   }
 
-export async function handleLogin() {
+export async function handleLogin(tenant: Tenant) {
     error = '';
     
     try {
-      await authClient.login();
+      await getAuthClient(tenant)!.login();
     } catch (err) {
       console.error('Login initiation failed:', err);
       error = err.message || 'Failed to initiate login';
@@ -52,7 +53,7 @@ export async function handleLogout() {
     error = '';
     
     try {
-      await authClient.logout();
+      await getAuthClient()?.logout();
       userInfo = null;
       isAuthenticated = false;
       console.log("[src/routes/login/login.ts] Navigating to login");
@@ -68,6 +69,8 @@ export async function testApiCall() {
     
     try {
       // Example API call - replace with your actual endpoint
+      const authClient = getAuthClient();
+      if (!authClient) throw new Error('Not authenticated');
       const response = await authClient.fetch('https://api.example.com/test');
       const data = await response.json();
       console.log('API Response:', data);

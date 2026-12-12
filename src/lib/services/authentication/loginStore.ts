@@ -9,6 +9,7 @@ export type LoginTokens = {
     id_token: string;
     refresh_token: string;
     expires_at: string;
+    tenant: string;             // Tenant (key of appConfig.auth) used for the current session
 };
 
 export type LoginStoreItem = keyof LoginTokens;
@@ -19,6 +20,7 @@ export const loginStore = new CapacitorPersistedStore<LoginTokens>({
     access_token: "",
     id_token: "",
     refresh_token: "",
-    expires_at: ""
+    expires_at: "",
+    tenant: ""
 }, 'loginStore'
 );

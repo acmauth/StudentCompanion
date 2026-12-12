@@ -1,0 +1,230 @@
+<script lang="ts">
+    import { onMount } from 'svelte';
+    import { type DayObject, type SelectedDay, buildCalendarWeeks, getNextMonth, getPreviousMonth, fetchUniversisEvents } from '$src/lib/faculty/calendar/calendarUtils';
+    import type { Event } from '$components/calendar/event/event';
+    import { EventStore } from '$components/calendar/event/eventStore';
+    import CalendarGrid from '$src/lib/faculty/calendar/CalendarGrid.svelte';
+    import EventCard from '$src/lib/faculty/calendar/event/EventCard.svelte';
+    import EventModal from '$src/lib/faculty/calendar/event/EventModal.svelte';
+    import { t, getLocale } from '$methods/i18n';
+    import { isCurrentDay, isInactiveDate } from '$components/calendar/calendarFunctions';
+    import { page } from '$app/stores';
+
+    let currentDate = new Date();
+    let month = currentDate.getMonth();
+    let year = currentDate.getFullYear();
+
+    let weeks: DayObject[][] = [];
+    let selectedDay: SelectedDay | null = null;
+    let activeDate = new Date();
+    let eventList: Event[] = [];
+
+    let selectedEvent: Event | null = null;
+    let modalOpen: boolean = false;
+
+    $: eventList = $EventStore
+        .filter((item) => isCurrentDay(item, activeDate) && !isInactiveDate(activeDate, item))
+        .sort((a, b) =>
+            new Date(a.slot.start).getTime() < new Date(b.slot.start).getTime() ? -1 : 1
+        );
+
+    function buildCalendar() {
+        weeks = buildCalendarWeeks(month, year, $EventStore);
+    }
+
+    function nextMonth() {
+        const next = getNextMonth(month, year);
+        month = next.month;
+        year = next.year;
+        buildCalendar();
+    }
+
+    function previousMonth() {
+        const prev = getPreviousMonth(month, year);
+        month = prev.month;
+        year = prev.year;
+        buildCalendar();
+    }
+
+    function selectDay(dayObj: DayObject) {
+        if (dayObj) {
+            if (!dayObj.isCurrentMonth) {
+                // Navigate to the appropriate month
+                if (dayObj.day > 15) {
+                    previousMonth();
+                } else {
+                    nextMonth();
+                }
+                setTimeout(() => {
+                    selectedDay = { day: dayObj.day, month, year };
+                    activeDate = new Date(year, month, dayObj.day);
+                }, 0);
+            } else {
+                selectedDay = { day: dayObj.day, month, year };
+                activeDate = new Date(year, month, dayObj.day);
+            }
+        }
+    }
+
+    function handleMonthYearChange(newMonth: number, newYear: number) {
+        month = newMonth;
+        year = newYear;
+        buildCalendar();
+    }
+
+    function handleModalClose() {
+        selectedEvent = null;
+        modalOpen = false;
+    }
+
+    onMount(async () => {
+        let initialDate = currentDate;
+
+        const launchEventIdStr = $page.url.searchParams.get("showEventId")
+        const launchEventDateStr = $page.url.searchParams.get("eventDate")
+
+        if (launchEventDateStr) {
+            const launchEventDate: Date = new Date(decodeURIComponent(launchEventDateStr));
+            // console.log(launchEventDate)
+            initialDate = launchEventDate
+            activeDate = initialDate;
+            month = initialDate.getMonth();
+            year = initialDate.getFullYear();
+
+            if (launchEventIdStr) {
+                const launchEventId = parseInt(decodeURIComponent(launchEventIdStr))
+                const event = $EventStore.find(e => e.id === launchEventId);
+                if (event) {
+                    selectedEvent = event;
+                    modalOpen = true;
+                }
+            }
+        }
+
+        // Initialize selectedDay to today or param date
+        selectedDay = { day: initialDate.getDate(), month: initialDate.getMonth(), year: initialDate.getFullYear() };
+        buildCalendar();
+        await fetchUniversisEvents();        
+        buildCalendar();
+    });
+</script>
+
+<ion-page>
+    <ion-content fullscreen class="ion-no-padding" scroll-y={false}>
+    <ion-header collapse="condense" mode="ios">
+        <!-- svelte-ignore a11y-click-events-have-key-events -->
+        <!-- svelte-ignore a11y-no-static-element-interactions -->
+        <ion-toolbar mode="md">
+            <ion-title size="large">{$t('schedule.title')}</ion-title>
+            <!-- svelte-ignore a11y-click-events-have-key-events -->
+        </ion-toolbar>
+    </ion-header>
+    <div class="page-wrapper">
+        <div class="container">
+            <CalendarGrid
+            {weeks}
+            {month}
+            {year}
+            {selectedDay}
+            onPreviousMonth={previousMonth}
+            onNextMonth={nextMonth}
+            onSelectDay={selectDay}
+            onMonthYearChange={handleMonthYearChange}/>
+        <div class="events-section">
+            <h3 style="align-self:center;">
+            {   activeDate.toLocaleDateString(getLocale(), {
+                weekday: 'long',
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric'
+            })}
+            </h3>
+            {#if eventList.length > 0}
+                <div class="events-list">
+                    {#each eventList as eventItem}
+                        <EventCard
+                        {eventItem}
+                        bind:selectedEvent
+                        bind:modalOpen
+                        bind:activeDate
+                        />
+                    {/each}
+                    <div class="events-spacer" aria-hidden="true"></div>
+                </div>
+            {:else}
+                <p class="no-events">
+                    {$t('schedule.no_events_day')}
+                </p>
+            {/if}           
+        </div>
+        {#if selectedEvent}
+        <EventModal
+        bind:isOpen={modalOpen}
+        bind:event={selectedEvent}
+        onClose={handleModalClose}
+        />
+        {/if}
+        </div>
+    </div>
+    </ion-content>
+</ion-page>    
+
+<style>
+    .page-wrapper {
+        height: 100%;
+        overflow: hidden;
+    }
+    .container {
+        width: 100%;
+        height: 100%;
+        margin-top: -0.5rem;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+    .events-section {
+        flex: 1 1 0;
+        margin: 0;
+        padding: 1.25rem 0 0 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--ion-color-light);
+        border-radius: 16px 16px 0 0;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        min-height: 0;
+        overflow: hidden;
+    }
+    .events-section h3 {
+        color: var(--ion-color-dark);
+        margin: 0 0 1rem 0;
+        padding: 0 1.25rem;
+        font-size: 1rem;
+        font-weight: 600;
+        flex-shrink: 0;
+        letter-spacing: 0.01em;
+    }
+    .events-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        overflow-y: auto;
+        flex: 1;
+        /* margin-bottom: 3rem; */
+        padding: 0 1.25rem calc(1.25rem + var(--app-footer-height, 56px) + env(safe-area-inset-bottom, 0px)) 1.25rem;
+        -webkit-overflow-scrolling: touch;
+        touch-action: auto;
+        scroll-padding-bottom: calc(var(--app-footer-height, 56px) + env(safe-area-inset-bottom, 0px));
+    }
+
+    .events-spacer {
+        flex: 0 0 auto;
+        height: calc(var(--app-footer-height, 56px) + env(safe-area-inset-bottom, 0px) + 1rem);
+        pointer-events: none;
+    }
+    .no-events {
+        text-align: center;
+        color: var(--ion-color-medium);
+        padding: 2rem 1.25rem;
+        font-size: 0.9rem;
+    }
+</style>
