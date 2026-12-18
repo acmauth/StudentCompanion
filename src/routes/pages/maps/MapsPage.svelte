@@ -200,6 +200,7 @@
             map = L.map(mapContainer, { zoomControl: false }).setView([40.6300, 22.9550], 17);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '&copy; OpenStreetMap contributors',
+                maxNativeZoom: 19, // OSM only serves tiles up to z19; upscale beyond that
                 maxZoom: 22
             }).addTo(map);
             selectedFeatureLayerGroup = L.layerGroup().addTo(map);
