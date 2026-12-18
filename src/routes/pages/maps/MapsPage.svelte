@@ -34,7 +34,9 @@
     
     //stateful variables
     let searchBox: HTMLInputElement;
-    let isLoading = false; 
+    let isLoading = false;
+    let roomsLoading = true; // true until the initial room list (incl. GIS index) has loaded
+    let pendingMarkerBuilding: BuildingInfo|undefined = undefined; // building marker tapped while rooms were still loading
     let searchQuery = "";
     let selectedDepartment: Department|undefined = undefined;
     let selectedBuilding: BuildingInfo|undefined = undefined;
@@ -121,14 +123,15 @@
 
     async function loadRooms() {
         isLoading = true;
-        let gisSpaceIds: Set<string>;
-        try {
-            gisSpaceIds = await gis.getAllSpaceIds();
-        } catch (e) {
-            console.warn("GIS service unavailable, room locations will not be shown:", e);
-            gisSpaceIds = new Set();
-        }
-        buildingsRooms = await helpers.fetchRoomsForBuildings(buildingIds);
+        // GIS index and room list are independent: fetch them concurrently
+        const [gisSpaceIds, rooms] = await Promise.all([
+            gis.getAllSpaceIds().catch((e) => {
+                console.warn("GIS service unavailable, room locations will not be shown:", e);
+                return new Set<string>();
+            }),
+            helpers.fetchRoomsForBuildings(buildingIds)
+        ]);
+        buildingsRooms = rooms;
         allRooms = helpers.markRoomsWithGis(helpers.flattenRooms(buildingsRooms), gisSpaceIds);
         fuse = helpers.createRoomSearch(allRooms);
         isLoading = false;
@@ -154,6 +157,15 @@
     async function mapMarkerSelect(building: BuildingInfo) {
         setSelectedBuilding(building);
         map.flyTo([parseFloat(building.latY), parseFloat(building.longX)], 18, { duration: MAPANIMATIONDURATION });
+        if (roomsLoading) {
+            // Rooms not loaded yet: the search box shows a loading placeholder, and the list opens once they arrive (see onMount)
+            pendingMarkerBuilding = building;
+            return;
+        }
+        await focusSearchIfResults();
+    }
+
+    async function focusSearchIfResults() {
         await tick(); // Wait for the UI to update with the new building selection, which will update the searchableRooms list
         await tick();
         if (searchableRooms.length > 0) {
@@ -222,31 +234,49 @@
             map.invalidateSize();
         }
 
+        // Buildings first: markers only need building positions, so show them before rooms/GIS finish loading
         await loadBuildings();
-        await loadRooms();
-        await loadDepartments();
-        searchableRooms = allRooms;
+        addBuildingMarkers();
 
-        // Add markers to cluster group
+        // Rooms (incl. GIS index) and departments are independent; load them concurrently.
+        // Each branch handles its own completion so a departments failure doesn't block rooms or the deep link.
+        await Promise.all([
+            loadRooms().then(async () => {
+                // Recompute instead of assigning allRooms, so a building/department picked while rooms were loading is kept
+                searchableRooms = updateSearchableRooms(selectedDepartment, selectedBuilding, buildings);
+                openRoomFromQuery();
+                // A building tapped while loading: open its room list now, as mapMarkerSelect does when rooms are ready
+                const pending = pendingMarkerBuilding;
+                pendingMarkerBuilding = undefined;
+                if (pending && pending === selectedBuilding) await focusSearchIfResults();
+            }).finally(() => { roomsLoading = false; }),
+            loadDepartments()
+        ]);
+    });
+
+    function addBuildingMarkers() {
         buildings.forEach(b => {
             if (b.latY && b.longX) {
                 const marker = L.marker(
                     [parseFloat(b.latY), parseFloat(b.longX)],
                     {title: b.name, icon: L.icon({iconUrl: markerIcon,iconSize: [30, 30],iconAnchor: [15, 30],popupAnchor: [0, -30]})}
                 ).on('click', () => mapMarkerSelect(b)).bindPopup(`<span>${b.name}</span>`);
-                
+
                 markerClusterGroup.addLayer(marker);
             }
         });
+    }
 
+    // ?roomid= deep link; needs allRooms, so only called once loadRooms() has finished
+    function openRoomFromQuery() {
         const roomid = new URLSearchParams(window.location.search).get("roomid");
-        if (roomid) {
-            const roomToShow = allRooms.find(r => r.roomId === roomid);
-            if (roomToShow) {
-                displayRoom(roomToShow);
-            }
+        // Don't override what the user already did while loading (opened a room, tapped a building, picked a department)
+        if (!roomid || activeRoom || selectedBuilding || selectedDepartment) return;
+        const roomToShow = allRooms.find(r => r.roomId === roomid);
+        if (roomToShow) {
+            displayRoom(roomToShow);
         }
-    });
+    }
 
     onDestroy(async () => {
 		disableDoubleTapDragZoom?.();
@@ -256,9 +286,19 @@
 	});
 
     async function displayRoom(room: helpers.RoomWithBuilding) {
-        const bldInfo = (await api.getBuildingInfo(room.authBldId)).buildingInfo;
-        room.X = parseFloat(bldInfo.longX)
-        room.Y = parseFloat(bldInfo.latY)
+        // Prefer the already-loaded building list; getBuildingInfo is only a fallback (and may be down)
+        let bldInfo: BuildingInfo | undefined = buildings.find(b => b.authBldId === room.authBldId);
+        if (!bldInfo) {
+            try {
+                bldInfo = (await api.getBuildingInfo(room.authBldId)).buildingInfo;
+            } catch (e) {
+                console.warn(`Building info unavailable for ${room.authBldId}:`, e);
+            }
+        }
+        if (bldInfo) {
+            room.X = parseFloat(bldInfo.longX)
+            room.Y = parseFloat(bldInfo.latY)
+        }
 
         activeRoom = room;
         if (!map || !selectedFeatureLayerGroup) return;
@@ -282,19 +322,26 @@
         isLoading = true;
 
         try {
-            const spaceInfo = await gis.getSpaceById(room.roomId);
-            if (!spaceInfo) return;
-
-            const { SPACEID, FLOORKEY } = spaceInfo.attributes;
             const [geometries, floorDesign] = await Promise.all([
-                gis.getSpaceGeometry(SPACEID),
-                FLOORKEY ? gis.getFloorDesign(FLOORKEY) : { features: [] }
+                gis.getSpaceGeometry(room),
+                gis.getFloorDesign(room)
             ]);
 
-            // Floor design (walls, doors)
-            if ((floorDesign as any)?.features?.length > 0) {
-                L.geoJSON(gis.offsetGeoJSON(floorDesign), {
-                    style: () => ({ color: '#333', weight: 1, opacity: 0.8, fillColor: '#f4f4f4', fillOpacity: 0.5 })
+            // Marked as GIS-backed but no feature resolved: fall back to the building
+            if (!geometries.polygon && !geometries.point) {
+                const building = buildings.find(b => b.authBldId === room.authBldId);
+                if (building) flyToBuilding(building);
+                return;
+            }
+
+            // Floor design (raster floorplan from GeoServer WMS)
+            if (floorDesign) {
+                L.tileLayer.wms(floorDesign.url, {
+                    layers: floorDesign.layers,
+                    format: 'image/png',
+                    transparent: true,
+                    maxZoom: 22,
+                    opacity: 0.8
                 }).addTo(selectedFeatureLayerGroup);
             }
 
@@ -355,7 +402,7 @@
                 <input class="searchbox"
                 on:focusout={() => {searchResults=[];}}
                 on:focusin={() => {searchResults=fuzzySearchResults(searchQuery);}}
-                placeholder={activeRoom? activeRoom.roomName : $t('maps.search_placeholder')}
+                placeholder={activeRoom ? activeRoom.roomName : (roomsLoading && selectedBuilding ? `${$t('maps.loading')}...` : $t('maps.search_placeholder'))}
                 class:disabled={searchableRooms.length === 0}
                 autocomplete="off"
                 bind:value={searchQuery}

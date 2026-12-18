@@ -3,6 +3,7 @@ import type { BuildingInfo, Rooms, Department } from "./types";
 import Fuse from "fuse.js";
 import { registerPlugin } from '@capacitor/core';
 import appConfig from "$src/app.config";
+import { gisKeysForRoom } from "./gis";
 // Register the custom AppLauncher plugin 
 const AppLauncherPlugin = registerPlugin('AppLauncherPlugin');
 
@@ -73,8 +74,8 @@ export function createBuildingSearch(buildings: BuildingInfo[]): Fuse<BuildingIn
 	})
 }
 
-export function markRoomsWithGis(rooms: RoomWithBuilding[], gisIds: Set<string>): RoomWithBuilding[] {
-    return rooms.map(room => ({ ...room, hasGis: gisIds.has(room.roomId) }));
+export function markRoomsWithGis(rooms: RoomWithBuilding[], gisKeys: Set<string>): RoomWithBuilding[] {
+    return rooms.map(room => ({ ...room, hasGis: gisKeysForRoom(room).some(k => gisKeys.has(k)) }));
 }
 
 export async function fetchAvailableBuildings(selectedDepartment: Department|undefined): Promise<BuildingInfo[]> {
