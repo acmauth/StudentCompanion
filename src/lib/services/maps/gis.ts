@@ -1,4 +1,5 @@
 import appConfig from '$src/app.config';
+import { cachedMapFetch, MAP_CACHE_KEYS } from './cache';
 
 /*
  * Interior-space GIS backed by the AUTH classrooms GeoServer (workspace `auth_floorplans`, no auth).
@@ -170,10 +171,21 @@ function getFloorRooms(layer: string): Promise<GisFeatureCollection> {
 // --- Active functions ---
 
 /**
- * Match keys (see gisKeysForRoom) of every room present in the GIS.
- * Fetched in a single WFS POST with one <Query> per floor layer, without geometry.
+ * Match keys (see gisKeysForRoom) of every room present in the GIS, cached for 24h (see ./cache).
+ * An empty index is treated as a failed fetch, so it is never cached over a good one.
  */
-export async function getAllSpaceIds(): Promise<Set<string>> {
+export async function getAllSpaceIds(options?: { forceFresh?: boolean }): Promise<Set<string>> {
+    const keys = await cachedMapFetch(
+        MAP_CACHE_KEYS.gisIndex,
+        fetchGisIndex,
+        (k: string[]) => Array.isArray(k) && k.length > 0,
+        options
+    );
+    return new Set(keys);
+}
+
+/** Fetched in a single WFS POST with one <Query> per floor layer, without geometry (~5 s server-side). */
+async function fetchGisIndex(): Promise<string[]> {
     const layers = await getRoomLayers();
     const props = PROPS_NO_GEOM.map(p => `<wfs:PropertyName>${p}</wfs:PropertyName>`).join('');
     const queries = layers.map(l => `<wfs:Query typeNames="${WORKSPACE}:${l}">${props}</wfs:Query>`).join('');
@@ -189,7 +201,7 @@ export async function getAllSpaceIds(): Promise<Set<string>> {
         const k = featureKey(f.properties);
         if (k) keys.add(k);
     }
-    return keys;
+    return [...keys];
 }
 
 /** The GIS room feature (with polygon geometry) for an app room, or null if it is not mapped. */

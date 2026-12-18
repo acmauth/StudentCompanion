@@ -13,6 +13,7 @@
 	}
 
 	async function preFlightCache() {
+		import('$services/maps/helper').then(({ warmMapsCache }) => warmMapsCache()).catch((error) => console.warn("[src/routes/+page.svelte] Maps cache warm-up failed:", error));
 		await neoUniversisGet('Students/me?$expand=studyProgram($expand=studyLevel), department');
 		await neoUniversisGet('students/me/courses?$top=-1');
 	}
