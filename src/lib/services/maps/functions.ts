@@ -1,15 +1,26 @@
 import type * as apitypes from "./types";
 import appConfig from "$src/app.config";
+import { cachedMapFetch, MAP_CACHE_KEYS } from "./cache";
 
 const BASEURL = appConfig.map.ws_ext_endpoint;
 
-export async function getBuildings(): Promise<apitypes.Buildings> {
+async function fetchBuildings(): Promise<apitypes.Buildings> {
     const response = await fetch(`${BASEURL}/getBuildings2`);
     if (!response.ok) {
         throw new Error(`Error fetching buildings: ${response.statusText}`);
     }
     const data: apitypes.Buildings = await response.json();
     return data;
+}
+
+/** All buildings, cached for 24h (see ./cache). */
+export function getBuildings(options?: { forceFresh?: boolean }): Promise<apitypes.Buildings> {
+    return cachedMapFetch(
+        MAP_CACHE_KEYS.buildings,
+        fetchBuildings,
+        data => Array.isArray(data?.buildings) && data.buildings.length > 0,
+        options
+    );
 }
 
 export async function getUnitBuildings(unitID: string): Promise<apitypes.Buildings> {
