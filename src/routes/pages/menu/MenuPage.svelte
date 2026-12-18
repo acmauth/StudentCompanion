@@ -1,36 +1,25 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { register } from 'swiper/element/bundle';
-	import IonPage from 'ionic-svelte/components/IonPage.svelte';
 	import * as allIonicIcons from 'ionicons/icons';
 	import { getMenu, type MenuDay } from '$services/scrapers/menu/scraper';
-	import SubPageHeader from '$common/SubPageHeader.svelte';
 	import MenuSkeleton from '$components/menu/MenuSkeleton.svelte';
 	import MealReservations from '$components/menu/reservations/MealReservations.svelte';
-	import type { Meal } from '$services/reservations/types';
+	import MealReservationBar from '$components/menu/reservations/MealReservationBar.svelte';
+	import { dayHeading } from '$components/menu/reservations/reservationUi';
+	import { clock } from '$services/reservations/reservationStore';
+	import { dateKey, windowDays } from '$services/reservations/schedule';
+	import type { Meal, Reservation } from '$services/reservations/types';
 	import { locale, t } from '$methods/i18n';
 	import appConfig from '$src/app.config';
 
 	register();
-
-	let cafeteriaData: string[] = [];
-	let cafeteriaDates: (string | null)[] = [];
-	let breakfastData: string = '';
-	let lunchData: string = '';
-	let dinnerData: string = '';
-	let title: string = $t('menu.todaysMenu');
-	let defaultSlideIndex: number = 0;
-
-	// Weekday keys (index order matches cafeteriaData/cafeteriaDates and menu.<day> i18n keys)
-	const weekDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 	// Meal tabs shown above the swiper (index order matches the swiper slide order)
 	const mealTabs: Meal[] = ['breakfast', 'lunch', 'dinner'];
 	const mealIcons = [allIonicIcons.cafeOutline, allIonicIcons.restaurantOutline, allIonicIcons.moonOutline];
 	// Filled variants mark the selected tab
 	const mealIconsActive = [allIonicIcons.cafe, allIonicIcons.restaurant, allIonicIcons.moon];
-	let activeMealKey: Meal = mealTabs[0];
-
 
 	const TIME_RANGE_RE = /\d{1,2}[:.]\d{2}\s*[–—-]\s*\d{1,2}[:.]\d{2}/;
 
@@ -56,61 +45,34 @@
 		}
 	}
 
-	// The "full" day HTML leads with its own date line (e.g. "📅 29/06/2026").
-	// Pull that out so it can sit next to the weekday name in the accordion
-	// header instead of being hidden inside the collapsed content.
+	// The "full" day HTML leads with its own date line (e.g. "📅 29/06/2026"):
+	// it tells which calendar day each entry of the week belongs to.
 	const DATE_RE = /\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/;
 
-	function extractLeadingDate(html: string): { date: string | null; html: string } {
-		if (!html || typeof DOMParser === 'undefined') return { date: null, html };
+	function leadingDate(html: string): string | null {
+		if (!html || typeof DOMParser === 'undefined') return null;
 		try {
-			const doc = new DOMParser().parseFromString(html, 'text/html');
-			const first = doc.body.firstElementChild;
-			const match = first?.tagName === 'P' ? (first.textContent || '').match(DATE_RE) : null;
-			if (!match) return { date: null, html };
-			first!.remove();
-			return { date: match[0], html: doc.body.innerHTML };
+			const first = new DOMParser().parseFromString(html, 'text/html').body.firstElementChild;
+			return first?.tagName === 'P' ? ((first.textContent || '').match(DATE_RE)?.[0] ?? null) : null;
 		} catch {
-			return { date: null, html };
+			return null;
 		}
 	}
 
-	// Runs both cleanup passes on a day's "full" HTML.
-	function prepareDayHtml(full: string): { date: string | null; html: string } {
-		const { date, html } = extractLeadingDate(full);
-		return { date, html: markHoursParagraphs(html) };
+	/** "dd/mm/yyyy" (or with . / - and a 2-digit year) to a local "YYYY-MM-DD" key. */
+	function parseMenuDate(raw: string | null): string | null {
+		if (!raw) return null;
+		const [d, m, y] = raw.split(/[\/.\-]/).map(Number);
+		const parsed = new Date(y < 100 ? 2000 + y : y, m - 1, d);
+		return parsed.getDate() === d && parsed.getMonth() === m - 1 ? dateKey(parsed) : null;
 	}
 
-	// Applies prepareDayHtml() across a week and assigns both cafeteriaData and
-	// cafeteriaDates together, so Svelte only sees one update per array.
-	function applyWeekHtml(days: MenuDay[]) {
-		const prepared = days.map((day) => prepareDayHtml(day.full));
-		cafeteriaData = prepared.map((p) => p.html);
-		cafeteriaDates = prepared.map((p) => p.date);
-	}
-
-	// Switch the swiper to the tapped meal tab
-	function handleSegmentChange(key: string | number | undefined) {
-		const idx = mealTabs.indexOf(key as Meal);
-		if (idx < 0) return;
-		activeMealKey = mealTabs[idx];
-		const swiperEl = document.querySelector('swiper-container') as any;
-		if (idx >= 0 && swiperEl?.swiper) {
-			swiperEl.swiper.slideTo(idx);
-		}
-	}
-
-	// Determine today's index (0 for Monday, 6 for Sunday)
 	const date = new Date();
-	let today = date.getDay();
-	// Convert from Sunday=0, Monday=1 to Monday=0, Sunday=6
-	today = today === 0 ? 6 : today - 1;
-	let today_weekday = date.toLocaleDateString(undefined, { weekday: 'long' });
+	const todayKey = dateKey(date);
+	const addDays = (n: number) => dateKey(new Date(date.getFullYear(), date.getMonth(), date.getDate() + n));
+	// Monday=0 ... Sunday=6, the order of the API's days
+	const todayIndex = (date.getDay() + 6) % 7;
 
-	const hours = date.getHours();
-	const mins = date.getMinutes();
-	let now = ''; // Current meal
-	let next = ''; // Next meal
 	let closedForHolidays = false;
 
 	// Seasonal emoji shown when the cafeteria is closed for holidays
@@ -123,77 +85,127 @@
 	} else if (month === 2 || month === 3 || month === 4) {
 		seasonalEmoji = '🐰'; // March - May
 	}
-		
-	// Determine cafeteria status based on current time
-	// Now we stay on today's menu all day until midnight
-	// Open hours: 08:30-10:30 breakfast, 12:30-16:30 lunch, 18:00-21:00 dinner
-	let tempClosed = false;
-	const totalMinutes = hours * 60 + mins;
-	if (totalMinutes >= 510 && totalMinutes < 630) {
-		// 08:30 - 10:30
-		now = $t('menu.breakfast');
-		next = $t('menu.lunch');
-		defaultSlideIndex = 0; // Show breakfast
-		tempClosed = false;
-	} else if (totalMinutes >= 630 && totalMinutes < 750) {
-		// 10:30 - 12:30
-		now = $t('menu.lunch');
-		next = $t('menu.dinner');
-		defaultSlideIndex = 1; // Show lunch
-		tempClosed = true;
-	} else if (totalMinutes >= 750 && totalMinutes < 990) {
-		// 12:30 - 16:30
-		now = $t('menu.lunch');
-		next = $t('menu.dinner');
-		defaultSlideIndex = 1; // Show lunch
-		tempClosed = false;
-	} else if (totalMinutes >= 990 && totalMinutes < 1080) {
-		// 16:30 - 18:00
-		now = $t('menu.dinner');
-		next = '';
-		defaultSlideIndex = 2; // Show dinner
-		tempClosed = true;
-	} else if (totalMinutes >= 1080 && totalMinutes < 1260) {
-		// 18:00 - 21:00
-		now = $t('menu.dinner');
-		next = '';
-		defaultSlideIndex = 2; // Show dinner
-		tempClosed = false;
-	} else if (totalMinutes >= 1260) {
-		// 21:00 - 24:00 (stay on today's dinner until midnight)
-		now = $t('menu.dinner');
-		next = '';
-		tempClosed = true;
-		defaultSlideIndex = 2; // Show dinner
-	} else {
-		// 00:00 - 08:30 (before breakfast opens)
-		now = $t('menu.breakfast');
-		next = $t('menu.lunch');
-		tempClosed = true;
-		defaultSlideIndex = 0; // Show breakfast
-	}
 
-	title = $t('menu.todaysMenu');
+	// Meal shown first, and whether it is being served right now.
+	// Open hours: 08:30-10:30 breakfast, 12:30-16:30 lunch, 18:00-21:00 dinner;
+	// between meals the next one is shown, after dinner it stays until midnight.
+	const totalMinutes = date.getHours() * 60 + date.getMinutes();
+	let defaultSlideIndex: number;
+	let tempClosed: boolean;
+	if (totalMinutes < 630) {
+		defaultSlideIndex = 0;
+		tempClosed = totalMinutes < 510;
+	} else if (totalMinutes < 990) {
+		defaultSlideIndex = 1;
+		tempClosed = totalMinutes < 750;
+	} else {
+		defaultSlideIndex = 2;
+		tempClosed = totalMinutes < 1080 || totalMinutes >= 1260;
+	}
+	let activeMealKey: Meal = mealTabs[defaultSlideIndex];
 
 	$: menu = getMenu($locale);
 
 	// Days currently rendered; the cached copy is replaced when the fresh one arrives
 	let appliedDays: MenuDay[] | null = null;
+	let menuByDate = new Map<string, Record<Meal, string>>();
 	$: if ($menu.days && $menu.days !== appliedDays) applyMenu($menu.days);
 
 	function applyMenu(days: MenuDay[]) {
-		applyWeekHtml(days);
-		breakfastData = markHoursParagraphs(days[today]?.breakfast || '');
-		lunchData = markHoursParagraphs(days[today]?.lunch || '');
-		dinnerData = markHoursParagraphs(days[today]?.dinner || '');
+		const map = new Map<string, Record<Meal, string>>();
+		days.forEach((day, i) => {
+			// Trust the day's own date; without one, assume the current Monday-Sunday week
+			const key = parseMenuDate(leadingDate(day.full)) ?? addDays(i - todayIndex);
+			map.set(key, {
+				breakfast: markHoursParagraphs(day.breakfast || ''),
+				lunch: markHoursParagraphs(day.lunch || ''),
+				dinner: markHoursParagraphs(day.dinner || '')
+			});
+		});
+		menuByDate = map;
 		appliedDays = days;
 	}
 
-	function formatDate(date: Date){
-		//Format date object into dd/mm/yyyy
-		return  String(date.getDate()).padStart(2, '0') + '/' +
-				String(date.getMonth() + 1).padStart(2, '0') + '/' +
-				date.getFullYear();
+	// Navigable days: the published menu's week plus the booking window, as one unbroken
+	// range. Menu dates far from today (e.g. an old cached week) are left out.
+	$: navDays = buildNavDays([...menuByDate.keys()]);
+
+	function buildNavDays(menuKeys: string[]): string[] {
+		const [min, max] = [addDays(-7), addDays(13)];
+		const keys = [...menuKeys.filter((k) => k >= min && k <= max), ...windowDays(date)].sort();
+		const first = keys[0];
+		const last = keys[keys.length - 1];
+		const days: string[] = [];
+		for (let i = 0; ; i++) {
+			const [y, m, d] = first.split('-').map(Number);
+			const key = dateKey(new Date(y, m - 1, d + i));
+			if (key > last) break;
+			days.push(key);
+		}
+		return days;
+	}
+
+	let selectedDate = todayKey;
+	$: navIndex = navDays.indexOf(selectedDate);
+	$: dayMeals = menuByDate.get(selectedDate) ?? null;
+	$: isToday = selectedDate === todayKey;
+
+	let heading = { title: '', subtitle: '' };
+	$: {
+		$locale; // re-run when the language changes
+		heading = dayHeading(selectedDate, $clock);
+	}
+
+	function shiftDay(step: number) {
+		const next = navDays[navIndex + step];
+		if (next) selectedDate = next;
+	}
+
+	// Switch the swiper to the tapped meal tab
+	function selectMeal(key: unknown) {
+		const idx = mealTabs.indexOf(key as Meal);
+		if (idx < 0) return;
+		activeMealKey = mealTabs[idx];
+		swiperEl?.swiper?.slideTo(idx);
+	}
+
+	// After booking, bring the booked day + meal into view so its pass shows in the card
+	function showReservation(r: Reservation) {
+		if (navDays.includes(r.date)) selectedDate = r.date;
+		selectMeal(r.meal);
+	}
+
+	let reservationsUi: MealReservations;
+
+	// --- Swiper: one instance for the whole page, its slides re-filled on every day change ---
+	let swiperEl: any = null;
+	let swiperReady = false;
+	$: if (!swiperEl) swiperReady = false;
+	$: if (swiperEl && !swiperReady) initSwiper(swiperEl);
+
+	function initSwiper(el: any) {
+		swiperReady = true;
+		Object.assign(el, {
+			pagination: { clickable: true },
+			spaceBetween: 20,
+			initialSlide: mealTabs.indexOf(activeMealKey),
+			autoHeight: true // Enable auto-height to adjust to content
+		});
+		el.initialize();
+		// Keep the meal segment control in sync when the user swipes manually
+		el.addEventListener('swiperslidechange', (e: any) => {
+			const idx = e.detail?.[0]?.activeIndex;
+			if (typeof idx === 'number' && mealTabs[idx]) activeMealKey = mealTabs[idx];
+		});
+	}
+
+	// New day or fresh data: same slides, new content, so the height has to follow
+	$: if (swiperReady) refreshSwiper(dayMeals);
+
+	async function refreshSwiper(_content: unknown) {
+		await tick();
+		swiperEl?.swiper?.update();
+		swiperEl?.swiper?.updateAutoHeight(200);
 	}
 
 	type CrowdLevel = 'quiet' | 'moderate' | 'busy' | 'crowded';
@@ -225,47 +237,7 @@
 
 	onMount(loadCrowd);
 
-	// Initialize swiper when data is loaded
-	$: if (appliedDays && typeof window !== 'undefined') {
-		// Wait for the DOM to be ready and data to be loaded
-		setTimeout(() => {
-			const swiperEl = document.querySelector('swiper-container') as any;
-			if (swiperEl && swiperEl.swiper) {
-				// Update existing swiper
-				swiperEl.swiper.update();
-				swiperEl.swiper.slideTo(defaultSlideIndex);
-				activeMealKey = mealTabs[defaultSlideIndex];
-			} else if (swiperEl) {
-				// Initialize swiper with custom configuration
-				const swiperParams = {
-					pagination: {
-						clickable: true,
-					},
-					spaceBetween: 20,
-					initialSlide: defaultSlideIndex,
-					autoHeight: true, // Enable auto-height to adjust to content
-				};
-
-				Object.assign(swiperEl, swiperParams);
-				swiperEl.initialize();
-				activeMealKey = mealTabs[defaultSlideIndex];
-			}
-
-			// Keep the meal segment control in sync when the user swipes manually
-			if (swiperEl && !swiperEl.__mealSyncBound) {
-				swiperEl.__mealSyncBound = true;
-				swiperEl.addEventListener('swiperslidechange', (e: any) => {
-					const idx = e.detail?.[0]?.activeIndex;
-					if (typeof idx === 'number' && mealTabs[idx]) {
-						activeMealKey = mealTabs[idx];
-					}
-				});
-			}
-		}, 100);
-	}
-
 	$: closedForHolidays = $menu.clubOpen === false;
-	$: todayKey = today_weekday.toLowerCase();
 
 	// Header chip: a short status, then the crowd level while open. Hours are left out,
 	// since each meal's tab already shows them.
@@ -326,83 +298,103 @@
 		</ion-popover>
 	{/if}
     <ion-content style="padding-top:0;">
-		<!-- Floating button, outside the menu states so passes stay reachable while the menu loads or fails -->
-		<MealReservations canReserve={!closedForHolidays} preferredMeal={activeMealKey} />
-		{#if $menu.status === 'loading'}
-			<MenuSkeleton />
-		{:else if $menu.status === 'error'}
-			<p>{$menu.error}</p>
-		{:else}
-				<div class="page-body">
-					{#if !closedForHolidays}
-					<ion-card>
-							<div class="meal-tabs">
-								<ion-segment value={activeMealKey} mode="ios" on:ionChange={(e) => handleSegmentChange(e.detail.value)}>
-									{#each mealTabs as tabKey, i}
-										<ion-segment-button value={tabKey}>
-											<ion-icon icon={activeMealKey === tabKey ? mealIconsActive[i] : mealIcons[i]} />
-											<ion-label>{$t(`menu.${tabKey}`)}</ion-label>
-											{#if i === defaultSlideIndex && !tempClosed}
-												<span class="now-dot" aria-label={$t('menu.now')} />
-											{/if}
-										</ion-segment-button>
-									{/each}
-								</ion-segment>
-							</div>
-							<ion-card-content class="swiper-card-content">
-								<swiper-container
-								init="false"
-								pagination="true"
-								pagination-clickable="true"
-								space-between="20">
-									<!-- Breakfast Slide -->
-									<swiper-slide>
-										<div class="meal-slide">
-											<div class="formatted-menu">{@html breakfastData}</div>
-										</div>
-									</swiper-slide>
-									<!-- Lunch Slide -->
-									<swiper-slide>
-										<div class="meal-slide">
-											<div class="formatted-menu">{@html lunchData}</div>
-										</div>
-									</swiper-slide>
-									<!-- Dinner Slide -->
-									<swiper-slide>
-										<div class="meal-slide">
-											<div class="formatted-menu">{@html dinnerData}</div>
-										</div>
-									</swiper-slide>
-								</swiper-container>
-							</ion-card-content>
-						</ion-card>
-					{:else}
-						<div class="empty-state">
-							<div class="empty-state-emoji">{seasonalEmoji}</div>
-							<!-- The header chip only says "closed", so say why here -->
-							<p class="empty-state-message">{$t('menu.closedForHolidays')}</p>
-						</div>
-					{/if}
-			<!-- </div> -->
-
-				<!-- &nbsp; -->
-				
-				<h2 class="ion-padding-vertical">
-					{$t('menu.week')}
-				</h2>
-				<ion-accordion-group expand="inset" value={closedForHolidays? undefined: todayKey}>
-					{#each weekDays as day, i}
-						<ion-accordion value={day}>
-							<ion-item slot="header">
-								<ion-label>{$t('menu.' + day)}{#if cafeteriaDates[i]}<span class="day-date">{cafeteriaDates[i]}</span>{/if}</ion-label>
-								{#if cafeteriaDates[i] == formatDate(new Date())}<ion-badge class="today-badge">{$t('menu.today')}</ion-badge>{/if}
-							</ion-item>
-							<div class="formatted-menu-acc" slot="content">{@html cafeteriaData[i]}</div>
-						</ion-accordion>
-					{/each}
-				</ion-accordion-group>
+		<div class="page-body">
+			{#if $menu.status === 'loading'}
+				<MenuSkeleton />
+			{:else if $menu.status === 'error'}
+				<p>{$menu.error}</p>
+			{:else if closedForHolidays}
+				<div class="empty-state">
+					<div class="empty-state-emoji">{seasonalEmoji}</div>
+					<!-- The header chip only says "closed", so say why here -->
+					<p class="empty-state-message">{$t('menu.closedForHolidays')}</p>
 				</div>
-		{/if}
+			{:else}
+				<ion-card>
+					<!-- Day picker: arrows step through the days; the title jumps back to today -->
+					<div class="day-nav">
+						<button
+							class="nav-arrow"
+							disabled={navIndex <= 0}
+							aria-label={$t('menu.previousDay')}
+							on:click={() => shiftDay(-1)}
+						>
+							<ion-icon icon={allIonicIcons.chevronBack}></ion-icon>
+						</button>
+						<button
+							class="day-title"
+							class:away={!isToday}
+							aria-label={isToday ? heading.subtitle : $t('menu.today')}
+							on:click={() => (selectedDate = todayKey)}
+						>
+							<span class="title">{heading.title}</span>
+							<span class="subtitle">{heading.subtitle}</span>
+						</button>
+						<button
+							class="nav-arrow"
+							disabled={navIndex >= navDays.length - 1}
+							aria-label={$t('menu.nextDay')}
+							on:click={() => shiftDay(1)}
+						>
+							<ion-icon icon={allIonicIcons.chevronForward}></ion-icon>
+						</button>
+					</div>
+
+					<div class="meal-tabs">
+						<ion-segment value={activeMealKey} mode="ios" on:ionChange={(e) => selectMeal(e.detail.value)}>
+							{#each mealTabs as tabKey, i}
+								<ion-segment-button value={tabKey}>
+									<ion-icon icon={activeMealKey === tabKey ? mealIconsActive[i] : mealIcons[i]} />
+									<ion-label>{$t(`menu.${tabKey}`)}</ion-label>
+									{#if isToday && i === defaultSlideIndex && !tempClosed}
+										<span class="now-dot" aria-label={$t('menu.now')} />
+									{/if}
+								</ion-segment-button>
+							{/each}
+						</ion-segment>
+					</div>
+
+					<!-- Reserve button, or this meal's pass (QR) if already booked -->
+					<MealReservationBar
+						date={selectedDate}
+						meal={activeMealKey}
+						canReserve={!closedForHolidays}
+						on:book={(e) => reservationsUi?.openBooking(e.detail)}
+						on:open={(e) => reservationsUi?.openPass(e.detail)}
+					/>
+
+					<ion-card-content class="swiper-card-content">
+						<swiper-container
+							bind:this={swiperEl}
+							init="false"
+							pagination="true"
+							pagination-clickable="true"
+							space-between="20"
+						>
+							{#each mealTabs as meal (meal)}
+								<swiper-slide>
+									<div class="meal-slide">
+										{#if dayMeals?.[meal]}
+											<div class="formatted-menu">{@html dayMeals[meal]}</div>
+										{:else}
+											<p class="no-menu">{$t('menu.notAvailable')}</p>
+										{/if}
+									</div>
+								</swiper-slide>
+							{/each}
+						</swiper-container>
+					</ion-card-content>
+				</ion-card>
+			{/if}
+
+			<!-- Outside the menu states, so passes stay reachable while the menu loads, fails or is closed -->
+			<MealReservations
+				bind:this={reservationsUi}
+				canReserve={!closedForHolidays}
+				preferredMeal={activeMealKey}
+				on:booked={(e) => showReservation(e.detail)}
+			/>
+		</div>
 	</ion-content>
 </ion-page>
 
@@ -413,8 +405,7 @@
 		--padding-end: var(--app-page-gutter);
 	}
 
-	ion-content :global(ion-card),
-	ion-content :global(ion-accordion-group) {
+	ion-content :global(ion-card) {
 		margin-inline: 0;
 	}
 
@@ -511,7 +502,7 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		margin: 1.5rem 0 2rem 0;
+		margin: 1.5rem 0 0 0;
 		padding: 2.5rem 1.5rem;
 		border-radius: 1.25rem;
 		background: var(--ion-color-light);
@@ -537,9 +528,75 @@
 		font-size: 0.95rem;
 	}
 
-	/* clears the floating reservations button at the end of the page */
+	/* The content runs under the tab bar, so keep the end clear of it (same as the calendar).
+	   Padding, not margin: a trailing margin does not always extend the scroll area. */
 	.page-body {
-		margin-bottom: 5rem;
+		padding-bottom: calc(var(--app-footer-height, 56px) + env(safe-area-inset-bottom, 0px) + 1.5rem);
+	}
+
+	/* Day picker: prev / day title / next */
+	.day-nav {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		padding: 0.5rem 0.4rem 0.25rem;
+	}
+
+	.day-nav button {
+		font: inherit;
+		color: inherit;
+		border: none;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	.nav-arrow {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.5rem;
+		height: 2.5rem;
+		border-radius: 50%;
+		font-size: 1.35rem;
+		color: var(--ion-color-primary) !important;
+		transition: background 0.15s ease;
+	}
+
+	.nav-arrow:active:not(:disabled) {
+		background: rgba(var(--ion-color-primary-rgb), 0.12);
+	}
+
+	.nav-arrow:disabled {
+		color: var(--ion-color-medium) !important;
+		opacity: 0.35;
+		cursor: default;
+	}
+
+	.day-title {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.05rem;
+		padding: 0.2rem;
+		border-radius: 0.75rem;
+	}
+
+	.day-title .title {
+		font-size: 1.1rem;
+		font-weight: 700;
+	}
+
+	.day-title .subtitle {
+		font-size: 0.8rem;
+		color: var(--ion-color-medium);
+	}
+
+	/* Off today, the title reads as a link back to it */
+	.day-title.away:active {
+		background: rgba(var(--ion-color-primary-rgb), 0.08);
 	}
 
 	/* Strip and segment share the card's surface; only the selected tab is tinted. */
@@ -587,28 +644,7 @@
 		background: var(--ion-color-success);
 	}
 
-	.today-badge {
-		margin-inline-start: 0.5rem;
-		font-size: 0.65rem;
-		border-radius: 999px;
-		--background: rgba(var(--ion-color-primary-rgb), 0.15);
-		--color: var(--ion-color-primary);
-	}
-
-	.day-date {
-		margin-left: 0.5rem;
-		font-size: 0.75rem;
-		font-weight: 400;
-		color: var(--ion-color-medium);
-	}
-
-	h2 {
-		color: var(--ion-color-medium);
-		justify-self: center;
-	}
-	
 	.meal-slide {
-		/* padding: 1.25rem 1.5rem; */
 		height: auto;
 		box-sizing: border-box;
 		width: 100%;
@@ -620,15 +656,11 @@
 		border-radius: 12px;
 	}
 
-	/* Week days are cards on the grey page: the app's card surface, like the menu card above.
-	   The host's background-color, since the theme forces ion-item's --background to transparent. */
-	ion-accordion-group ion-item {
-		background-color: var(--app-color-surface);
-	}
-
-	.formatted-menu-acc {
-		padding: 1rem;
-		background-color: var(--app-color-surface);
+	.no-menu {
+		margin: 1.5rem 0 2.25rem;
+		text-align: center;
+		font-size: 0.9rem;
+		color: var(--ion-color-medium);
 	}
 
 	:global(.formatted-menu) {
@@ -647,32 +679,9 @@
 		display: none;
 	}
 
-	/* The weekly accordion shows all three meals concatenated, so its headings
-	   stay visible but get a lighter accent instead of a full-width rule. */
-	:global(.formatted-menu-acc h2) {
-		border-bottom: none !important;
-		padding-bottom: 0.3rem !important;
-		margin-top: 1.4rem !important;
-	}
-
-	:global(.formatted-menu-acc h2:first-of-type) {
-		margin-top: 0 !important;
-	}
-/* 
-	:global(.formatted-menu-acc h2::after) {
-		content: '';
-		display: block;
-		width: 2.5rem;
-		height: 3px;
-		border-radius: 2px;
-		background: var(--ion-color-primary);
-		margin: 0.4rem auto 0;
-	} */
-
 	/* Section labels ("FIRST DISH", "SALAD", ...) as pill badges. Targeted by
 	   tag, not text, since the API returns the labels in whichever locale is active. */
-	:global(.formatted-menu h3),
-	:global(.formatted-menu-acc h3) {
+	:global(.formatted-menu h3) {
 		background: rgba(var(--ion-color-primary-rgb), 0.12) !important;
 		color: var(--ion-color-primary) !important;
 		border-radius: 0.6rem !important;
@@ -687,8 +696,7 @@
 	/* Distribution-hours paragraphs, tagged client-side by markHoursParagraphs()
 	   (the API sometimes splits the hours across more than one <p>, so this is
 	   matched by content - "is it just a time range?" - not just by position). */
-	:global(.formatted-menu p.menu-hours),
-	:global(.formatted-menu-acc p.menu-hours) {
+	:global(.formatted-menu p.menu-hours) {
 		background: rgba(var(--ion-color-medium-rgb), 0.15) !important;
 		color: var(--ion-color-medium) !important;
 		border-left: none;
@@ -703,15 +711,13 @@
 		margin: 0 0 0.6rem 0 !important;
 	}
 
-	:global(.formatted-menu p.menu-hours::before),
-	:global(.formatted-menu-acc p.menu-hours::before) {
+	:global(.formatted-menu p.menu-hours::before) {
 		content: '🕐';
 		font-size: 0.85em;
 	}
 
 	/* "selection from" style notes (marked up with <em> by the API) become a small label. */
-	:global(.formatted-menu p:has(em)),
-	:global(.formatted-menu-acc p:has(em)) {
+	:global(.formatted-menu p:has(em)) {
 		background: transparent !important;
 		border-left: none;
 		padding: 0 0 0.2rem 0.1rem !important;
@@ -722,8 +728,7 @@
 		letter-spacing: 0.04em;
 	}
 
-	:global(.formatted-menu p:has(em) em),
-	:global(.formatted-menu-acc p:has(em) em) {
+	:global(.formatted-menu p:has(em) em) {
 		font-style: normal;
 	}
 

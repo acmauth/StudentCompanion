@@ -16,6 +16,22 @@ export function dayLabel(date: string, now: Date): string {
 	return parseDateKey(date).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'numeric' });
 }
 
+/** Heading for a day: "Today" / "Tomorrow" / the weekday, with the full date underneath. */
+export function dayHeading(date: string, now: Date): { title: string; subtitle: string } {
+	const d = parseDateKey(date);
+	const weekday = d.toLocaleDateString(dateLocale(), { weekday: 'long' });
+	const dayMonth = d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long' });
+	const relative =
+		date === dateKey(now)
+			? 'menu.today'
+			: date === dateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
+				? 'menu.tomorrow'
+				: null;
+	return relative
+		? { title: get(t)(relative), subtitle: `${weekday}, ${dayMonth}` }
+		: { title: weekday.charAt(0).toUpperCase() + weekday.slice(1), subtitle: dayMonth };
+}
+
 export const weekdayShort = (date: string) =>
 	parseDateKey(date).toLocaleDateString(dateLocale(), { weekday: 'short' });
 
