@@ -1,43 +1,78 @@
-import { queryFeatures, getLayer } from '@esri/arcgis-rest-feature-layer';
-import type { IFeature } from '@esri/arcgis-rest-types';
 import appConfig from '$src/app.config';
+import { cachedMapFetch, MAP_CACHE_KEYS } from './cache';
 
-type Token = {
-    token: string;
-    expires: number; // expiration timestamp in ms
+
+
+const BASE_URL = appConfig.map.gis_endpoint; // .../geoserver/auth_floorplans/ows
+const WORKSPACE = 'auth_floorplans';
+const NS_URI = 'http://auth_floorplans';
+
+// --- Minimal GeoJSON types ---
+
+type Position = number[];
+type Geometry = { type: string; coordinates: any };
+export type RoomProperties = {
+    room_id: number;
+    name: string | null;
+    name_en: string | null;
+    confidence: string | null;
+    building_folder: string;
+    floor_code: string;
+    center_lon: number | null;
+    center_lat: number | null;
 };
+export type GisFeature<P = RoomProperties> = { type: 'Feature'; id?: string; geometry: Geometry | null; properties: P };
+type GisFeatureCollection<P = RoomProperties> = { type: 'FeatureCollection'; features: GisFeature<P>[] };
 
-const BASE_URL = appConfig.map.gis_endpoint;
-const TOKEN_URL = appConfig.map.gis_token_url;
+export type GisRoomRef = { roomId: string; authBldId: string };
 
-// Token cache
-let cachedToken: Token | null = null;
+// --- Key normalisation ---
 
-async function getToken(): Promise<string> {
-    // Return cached token if still valid (with 60s buffer)
-    if (cachedToken && cachedToken.expires > Date.now() + 60000) {
-        return cachedToken.token;
+// Normalizing room code capital strings.
+const GREEK_TO_LATIN: Record<string, string> = {
+    'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ζ': 'Z', 'Η': 'H', 'Ι': 'I', 'Κ': 'K',
+    'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T', 'Υ': 'Y', 'Χ': 'X'
+};
+const latinize = (s: string) => s.toUpperCase().replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ]/g, c => GREEK_TO_LATIN[c]);
+
+const makeKey = (building: string, floor: string, code: string) =>
+    `${building.toLowerCase()}|${latinize(floor)}|${latinize(code)}`;
+
+const gisBuilding = (authBldId: string) => authBldId;
+
+const ROOM_CODE_RE = /([A-ZΑ-Ω])\s*-?\s*(\d{2,3})\s*$/;
+
+function featureCode(p: Pick<RoomProperties, 'name' | 'name_en'>): string | null {
+    for (const s of [p.name, p.name_en]) {
+        const m = (s ?? '').trim().match(ROOM_CODE_RE);
+        if (m) return m[1] + m[2];
     }
-
-    const response = await fetch(TOKEN_URL);
-    if (!response.ok) {
-        throw new Error(`Failed to fetch GIS token: ${response.status}`);
-    }
-
-    cachedToken = await response.json();
-    return cachedToken!.token;
+    return null;
 }
 
-async function getAuthParams() {
-    return { token: await getToken() };
+function featureKey(p: RoomProperties): string | null {
+    const code = featureCode(p);
+    return code && p.building_folder && p.floor_code ? makeKey(p.building_folder, p.floor_code, code) : null;
 }
 
-async function getGeoJSONParams() {
-    return { ...(await getAuthParams()), f: 'geojson' as const };
+/** Candidate (layer floor, key) pairs for an app room, in lookup order. */
+function roomCandidates(room: GisRoomRef): { floor: string; key: string }[] {
+    const parts = room.roomId.split('-');
+    if (parts.length < 5) return [];
+    const floor = latinize(parts[2]);
+    const code = parts[parts.length - 1];
+    const building = gisBuilding(room.authBldId);
+    const floors = parts[3] === '1' ? [`${floor}_P`, floor] : [floor];
+    return floors.map(f => ({ floor: f, key: makeKey(building, f, code) }));
 }
 
-// Coordinate offset to align vectors with base map
-const OFFSET = { x: 3, y: 1 };
+/** GIS match key for an app room, as contained in the set returned by getAllSpaceIds(). */
+export function gisKeysForRoom(room: GisRoomRef): string[] {
+    return roomCandidates(room).map(c => c.key);
+}
+
+// --- Coordinate offset to align vectors with base map ---
+const OFFSET = { x: 0, y: 0 };
 const DEG_LAT = 1 / 111320;
 const DEG_LNG = 1 / (111320 * Math.cos(40.63 * Math.PI / 180));
 
@@ -49,12 +84,14 @@ function offsetCoords(coords: any): any {
 }
 
 export function offsetGeoJSON(geojson: any): any {
-    if (!geojson) return geojson;
+    if (!geojson || (OFFSET.x === 0 && OFFSET.y === 0)) return geojson;
     if (geojson.type === 'FeatureCollection') {
         return { ...geojson, features: geojson.features.map(offsetGeoJSON) };
     }
     if (geojson.type === 'Feature') {
-        return { ...geojson, geometry: { ...geojson.geometry, coordinates: offsetCoords(geojson.geometry.coordinates) } };
+        return geojson.geometry
+            ? { ...geojson, geometry: { ...geojson.geometry, coordinates: offsetCoords(geojson.geometry.coordinates) } }
+            : geojson;
     }
     if (geojson.coordinates) {
         return { ...geojson, coordinates: offsetCoords(geojson.coordinates) };
@@ -62,82 +99,144 @@ export function offsetGeoJSON(geojson: any): any {
     return geojson;
 }
 
-async function query(layerId: number, where: string, opts: { outFields?: string[]; geometry?: boolean; geojson?: boolean } = {}) {
-    const { outFields = ["*"], geometry = false, geojson = false } = opts;
-    const params = geojson ? await getGeoJSONParams() : await getAuthParams();
-    return queryFeatures({
-        url: `${BASE_URL}/${layerId}`,
-        where,
-        outFields,
-        returnGeometry: geometry,
-        outSR: geometry ? '4326' : undefined,
-        params
-    }) as Promise<{ features: IFeature[] }>;
+// --- WFS access ---
+
+const layerName = (building: string, floor: string) => `${building}_${floor}_rooms`;
+const PROPS_NO_GEOM = ['room_id', 'name', 'name_en', 'confidence', 'building_folder', 'floor_code', 'center_lon', 'center_lat'];
+
+async function wfsGet<P = RoomProperties>(params: Record<string, string>): Promise<GisFeatureCollection<P>> {
+    const qs = new URLSearchParams({
+        service: 'WFS', version: '2.0.0', request: 'GetFeature',
+        outputFormat: 'application/json', srsName: 'EPSG:4326',
+        ...params
+    });
+    const res = await fetch(`${BASE_URL}?${qs}`);
+    if (!res.ok) throw new Error(`GIS WFS request failed: ${res.status}`);
+    return res.json();
 }
 
-// --- Active functions ---
+let layerListPromise: Promise<string[]> | null = null;
 
-export async function getAllSpaceIds(): Promise<Set<string>> {
-    const res = await query(0, "1=1", { outFields: ["SPACEID"], geometry: false });
-    return new Set(res.features.map(f => f.attributes.SPACEID).filter(Boolean));
+/** Local names of all room layers (e.g. "10a_O01_rooms"). Cached for the session. */
+function getRoomLayers(): Promise<string[]> {
+    layerListPromise ??= (async () => {
+        const qs = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'DescribeFeatureType', outputFormat: 'application/json' });
+        const res = await fetch(`${BASE_URL}?${qs}`);
+        if (!res.ok) throw new Error(`GIS layer listing failed: ${res.status}`);
+        const json: { featureTypes: { typeName: string }[] } = await res.json();
+        return json.featureTypes.map(t => t.typeName).filter(n => n.endsWith('_rooms'));
+    })().catch(e => { layerListPromise = null; throw e; });
+    return layerListPromise;
 }
 
-export async function getSpaceById(spaceId: string) {
-    const res = await query(0, `SPACEID='${spaceId}'`);
-    return res.features[0] || null;
+/** Lenient lookup of a layer name: some layers use "_P" vs "_p", or Greek letters (e.g. "15a_Υ01_rooms"). */
+async function resolveLayer(building: string, floor: string): Promise<string | null> {
+    const wanted = latinize(layerName(building, floor));
+    return (await getRoomLayers()).find(l => latinize(l) === wanted) ?? null;
 }
 
-export async function getSpaceGeometry(spaceId: string) {
-    const [point, poly] = await Promise.all([
-        query(0, `SPACEID='${spaceId}'`, { outFields: [], geometry: true, geojson: true }),
-        query(1, `SPACEID='${spaceId}'`, { outFields: [], geometry: true, geojson: true })
-    ]);
-    return { point: point.features[0] || null, polygon: poly.features[0] || null };
+const floorCache = new Map<string, Promise<GisFeatureCollection>>();
+
+
+function getFloorRooms(layer: string): Promise<GisFeatureCollection> {
+    let p = floorCache.get(layer);
+    if (!p) {
+        p = wfsGet({ typeNames: `${WORKSPACE}:${layer}` });
+        p.catch(() => floorCache.delete(layer));
+        floorCache.set(layer, p);
+    }
+    return p;
 }
 
-export async function getFloorDesign(floorKey: string) {
-    return query(2, `FLOORKEY = '${floorKey}'`, { outFields: ["LINETYPE"], geometry: true, geojson: true });
+
+
+export async function getAllSpaceIds(options?: { forceFresh?: boolean }): Promise<Set<string>> {
+    const keys = await cachedMapFetch(
+        MAP_CACHE_KEYS.gisIndex,
+        fetchGisIndex,
+        (k: string[]) => Array.isArray(k) && k.length > 0,
+        options
+    );
+    return new Set(keys);
 }
 
-// --- Unused (may be useful later) ---
 
-/* unused */ export const getServiceMetadata = async (layerId?: number) =>
-    getLayer({ url: layerId !== undefined ? `${BASE_URL}/${layerId}` : BASE_URL, params: await getAuthParams() });
+async function fetchGisIndex(): Promise<string[]> {
+    const layers = await getRoomLayers();
+    const props = PROPS_NO_GEOM.map(p => `<wfs:PropertyName>${p}</wfs:PropertyName>`).join('');
+    const queries = layers.map(l => `<wfs:Query typeNames="${WORKSPACE}:${l}">${props}</wfs:Query>`).join('');
+    const body = `<wfs:GetFeature service="WFS" version="2.0.0" outputFormat="application/json" ` +
+        `xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:${WORKSPACE}="${NS_URI}">${queries}</wfs:GetFeature>`;
 
-/* unused */ export async function getUniqueValues(field: string, layerId = 0): Promise<string[]> {
-    const res = await queryFeatures({
-        url: `${BASE_URL}/${layerId}`,
-        where: "1=1",
-        outFields: [field],
-        returnDistinctValues: true,
-        returnGeometry: false,
-        orderByFields: field,
-        params: await getAuthParams()
-    }) as { features: IFeature[] };
-    return res.features.map(f => f.attributes[field]).filter(v => v != null && v !== "");
+    const res = await fetch(BASE_URL, { method: 'POST', headers: { 'Content-Type': 'text/xml' }, body });
+    if (!res.ok) throw new Error(`GIS WFS request failed: ${res.status}`);
+    const fc: GisFeatureCollection = await res.json();
+
+    const keys = new Set<string>();
+    for (const f of fc.features) {
+        const k = featureKey(f.properties);
+        if (k) keys.add(k);
+    }
+    return [...keys];
 }
 
-/* unused */ export const getUniqueBuildings = () => getUniqueValues("BUILDING");
-/* unused */ export const getUniqueFloors = () => getUniqueValues("FLOOR");
-/* unused */ export const getUniqueSpaceTypes = () => getUniqueValues("SPACETYPE");
+/** GIS room for an app room, or null if it is not mapped. */
+export async function getSpaceById(room: GisRoomRef): Promise<GisFeature | null> {
+    const building = gisBuilding(room.authBldId);
+    for (const { floor, key } of roomCandidates(room)) {
+        const layer = await resolveLayer(building, floor);
+        if (!layer) continue;
+        const fc = await getFloorRooms(layer);
+        const match = fc.features.find(f => featureKey(f.properties) === key);
+        if (match) return match;
+    }
+    return null;
+}
+
+/** Polygon and centre point of room */
+export async function getSpaceGeometry(room: GisRoomRef) {
+    const feature = await getSpaceById(room);
+    if (!feature) return { point: null, polygon: null };
+    const { center_lon, center_lat } = feature.properties;
+    const point: GisFeature | null = center_lon != null && center_lat != null
+        ? { type: 'Feature', geometry: { type: 'Point', coordinates: [center_lon, center_lat] as Position }, properties: feature.properties }
+        : null;
+    return { point, polygon: feature.geometry ? feature : null };
+}
+
+export type FloorPlan = { url: string; layers: string };
+
+
+export async function getFloorDesign(room: GisRoomRef): Promise<FloorPlan | null> {
+    const building = gisBuilding(room.authBldId);
+    for (const { floor } of roomCandidates(room)) {
+        const layer = await resolveLayer(building, floor);
+        if (layer) return { url: BASE_URL, layers: `${WORKSPACE}:${layer.replace(/_rooms$/, '')}` };
+    }
+    return null;
+}
+
+// --- DEPRECATED ---
 
 /* unused */ export async function getFloorPolygons(building: string, floor: string) {
-    return query(1, `BUILDING = '${building}' AND FLOOR = '${floor}'`, { outFields: ["SPACEID", "LONGNAME"], geometry: true, geojson: true });
+    const layer = await resolveLayer(building, floor);
+    return layer ? getFloorRooms(layer) : { type: 'FeatureCollection', features: [] } as GisFeatureCollection;
 }
 
-/* unused */ export async function getSpacesFiltered(filters: { building?: string; floor?: string; type?: string }) {
-    const conds = [];
-    if (filters.building) conds.push(`BUILDING = '${filters.building}'`);
-    if (filters.floor) conds.push(`FLOOR = '${filters.floor}'`);
-    if (filters.type) conds.push(`SPACETYPE = '${filters.type}'`);
-    return query(0, conds.length ? conds.join(" AND ") : "1=1");
+/* unused */ export async function getUniqueBuildings(): Promise<string[]> {
+    return [...new Set((await getRoomLayers()).map(l => l.split('_')[0]))].sort();
 }
 
-/* unused */ export async function getFeatureById(objectId: number | string) {
-    const res = await query(0, `OBJECTID=${objectId}`);
-    return res.features[0];
+/* unused */ export async function getUniqueFloors(building: string): Promise<string[]> {
+    const prefix = `${building.toLowerCase()}_`;
+    return (await getRoomLayers())
+        .filter(l => l.toLowerCase().startsWith(prefix))
+        .map(l => l.slice(prefix.length).replace(/_rooms$/, ''));
 }
 
-/* unused */ export async function fuzzySearchByLongName(term: string, layerId = 0) {
-    return query(layerId, `LONGNAME LIKE '%${term}%'`);
+/* unused */ export async function fuzzySearchByName(building: string, floor: string, term: string) {
+    const layer = await resolveLayer(building, floor);
+    if (!layer) return { type: 'FeatureCollection', features: [] } as GisFeatureCollection;
+    const t = term.replace(/'/g, "''");
+    return wfsGet({ typeNames: `${WORKSPACE}:${layer}`, CQL_FILTER: `name ILIKE '%${t}%' OR name_en ILIKE '%${t}%'` });
 }
