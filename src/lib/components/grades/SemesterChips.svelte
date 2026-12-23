@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { getSemester } from './helpers';
-	import { t, getLocale } from '$lib/i18n';
-	import type { course } from '$lib/types/courseType';
+	import { t, getLocale } from '$methods/i18n';
+	import type { course } from '$services/universis/courseType';
 
 	export let coursesBySemester: { [key: string]: course[] } = {};
 	let semesterId = '';
@@ -44,8 +44,7 @@
     .chipsrow {
         overflow-x: scroll;
         white-space: nowrap;
-        padding-left: 1rem;
-        padding-right: 1rem;
+        padding-inline: var(--app-page-gutter);
         /* background-color: #FBFBF9; */
         &::-webkit-scrollbar {
             display: none;
@@ -55,6 +54,10 @@
 
 	ion-chip {
 		color: var(--app-color-primary-dark);
+	}
+
+	ion-chip:first-child {
+		margin-inline-start: 0;
 	}
 
 </style>

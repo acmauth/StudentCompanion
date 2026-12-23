@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { EventType} from './Event';
-	import type { Event } from './Event';
-	import { longpress } from './EventCard';
+	import { EventType} from './event';
+	import type { Event } from './event';
+	import { longpress } from './eventCard';
 	import { ellipse } from 'ionicons/icons';
 	
 	export let eventItem: Event;
@@ -100,8 +100,8 @@
 		margin: 0;
 		padding: 0.75rem 1rem;
 		border: none;
-		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
-		background: var(--ion-color-step-50, #ffffff);
+		box-shadow: none !important;
+		background-color: var(--ion-background-color);
 		transition: all 0.2s ease;
 	}
 

@@ -1,33 +1,27 @@
-import adapterAuto from '@sveltejs/adapter-auto';
 import adapterStatic from '@sveltejs/adapter-static';
 import preprocess from "svelte-preprocess";
-
-const isProduction = process.env.NODE_ENV === 'production';
-console.log("isProduction", isProduction);
 
 const config = {
 	preprocess: preprocess(),
 	kit: {
-		adapter: isProduction
-			? adapterStatic({
-				pages: 'build',
-				assets: 'build',
-				fallback: 'index.html',
-				precompress: false
-			})
-			: adapterAuto(),
+		adapter: adapterStatic({
+			pages: 'build',
+			assets: 'build',
+			fallback: 'index.html',
+			precompress: false
+		}),
 			alias: {
-				$stores: "src/stores",
 				$components: "src/lib/components",
-				$shared: "src/lib/components/shared",
-				$images: "src/lib/static/images",
-				$types: "src/lib/types",
-				$customIcons: "src/lib/static/customIcons",
+				$common: "src/lib/components/common",
+				$services: "src/lib/services",
+				$methods: "src/lib/methods",
+				$assets: "src/lib/assets",
 				$src: "src",
+				$lib: "src/lib",
 				$debug: "src/debug",
 			},
 csrf: {
-      checkOrigin: false,
+      trustedOrigins: ['*'],
     }
 
 	}
