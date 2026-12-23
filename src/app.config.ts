@@ -41,7 +41,7 @@ const appConfig = {
     },
     map: {
         ws_ext_endpoint: "https://ws-ext.it.auth.gr",
-        gis_endpoint: "https://classrooms.auth.gr/geoserver/auth_floorplans/ows", // GeoServer OWS (WFS + WMS), workspace auth_floorplans, no auth
+        gis_endpoint: "https://classrooms.auth.gr/geoserver/auth_floorplans/ows",
         aristomate_ws_ext_buildings_endpoint: "https://api.aristomate.auth.gr/get_detailed_buildings"
     }
 }

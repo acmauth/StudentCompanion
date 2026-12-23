@@ -158,7 +158,6 @@
         setSelectedBuilding(building);
         map.flyTo([parseFloat(building.latY), parseFloat(building.longX)], 18, { duration: MAPANIMATIONDURATION });
         if (roomsLoading) {
-            // Rooms not loaded yet: the search box shows a loading placeholder, and the list opens once they arrive (see onMount)
             pendingMarkerBuilding = building;
             return;
         }
@@ -235,18 +234,16 @@
             map.invalidateSize();
         }
 
-        // Buildings first: markers only need building positions, so show them before rooms/GIS finish loading
+        // LOADING
+
         await loadBuildings();
         addBuildingMarkers();
 
-        // Rooms (incl. GIS index) and departments are independent; load them concurrently.
-        // Each branch handles its own completion so a departments failure doesn't block rooms or the deep link.
         await Promise.all([
             loadRooms().then(async () => {
-                // Recompute instead of assigning allRooms, so a building/department picked while rooms were loading is kept
                 searchableRooms = updateSearchableRooms(selectedDepartment, selectedBuilding, buildings);
                 openRoomFromQuery();
-                // A building tapped while loading: open its room list now, as mapMarkerSelect does when rooms are ready
+                // A building tapped while loading: open its room list now
                 const pending = pendingMarkerBuilding;
                 pendingMarkerBuilding = undefined;
                 if (pending && pending === selectedBuilding) await focusSearchIfResults();
@@ -268,7 +265,7 @@
         });
     }
 
-    // ?roomid= deep link; needs allRooms, so only called once loadRooms() has finished
+
     function openRoomFromQuery() {
         const roomid = new URLSearchParams(window.location.search).get("roomid");
         // Don't override what the user already did while loading (opened a room, tapped a building, picked a department)
@@ -287,7 +284,7 @@
 	});
 
     async function displayRoom(room: helpers.RoomWithBuilding) {
-        // Prefer the already-loaded building list; getBuildingInfo is only a fallback (and may be down)
+
         let bldInfo: BuildingInfo | undefined = buildings.find(b => b.authBldId === room.authBldId);
         if (!bldInfo) {
             try {
@@ -328,14 +325,14 @@
                 gis.getFloorDesign(room)
             ]);
 
-            // Marked as GIS-backed but no feature resolved: fall back to the building
+            // Marked as GIS-backed but no feature resolved: fall back to the building TODO: Verify
             if (!geometries.polygon && !geometries.point) {
                 const building = buildings.find(b => b.authBldId === room.authBldId);
                 if (building) flyToBuilding(building);
                 return;
             }
 
-            // Floor design (raster floorplan from GeoServer WMS)
+            // Raster floorplan
             if (floorDesign) {
                 L.tileLayer.wms(floorDesign.url, {
                     layers: floorDesign.layers,

@@ -1,29 +1,11 @@
 import appConfig from '$src/app.config';
 import { cachedMapFetch, MAP_CACHE_KEYS } from './cache';
 
-/*
- * Interior-space GIS backed by the AUTH classrooms GeoServer (workspace `auth_floorplans`, no auth).
- *
- * Server layout:
- *  - WFS  `auth_floorplans:{building}_{floor}_rooms`  room polygons, one layer per building floor
- *  - WMS  `auth_floorplans:{building}_{floor}`        raster floorplan for the same floor
- *
- * Room attributes: room_id (per-layer serial, NOT the app roomId), name, name_en, confidence,
- * building_folder, floor_code, center_lon, center_lat.
- *
- * Since there is no shared room id, rooms are matched on (building, floor, room code):
- *  - building: the app's authBldId (the pykaBldId), which corresponds to `building_folder`
- *  - floor:    3rd segment of the app roomId (e.g. O01); mezzanine rooms (4th segment "1") live in `{floor}_P` layers
- *  - code:     last segment of the app roomId (e.g. A01); on the GIS side, the trailing code in `name` / `name_en`
- */
+
 
 const BASE_URL = appConfig.map.gis_endpoint; // .../geoserver/auth_floorplans/ows
 const WORKSPACE = 'auth_floorplans';
 const NS_URI = 'http://auth_floorplans';
-
-// pykaBldId -> GIS building_folder, for buildings whose ids differ between the two systems.
-// Empty while every known building matches 1:1; add entries here if a building's rooms never match.
-const BUILDING_ALIASES: Record<string, string> = {};
 
 // --- Minimal GeoJSON types ---
 
@@ -46,7 +28,7 @@ export type GisRoomRef = { roomId: string; authBldId: string };
 
 // --- Key normalisation ---
 
-// Greek capitals that look like Latin ones; both datasets mix them (e.g. "Α01" vs "A01", "Ο05" vs "O05").
+// Normalizing room code capital strings.
 const GREEK_TO_LATIN: Record<string, string> = {
     'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ζ': 'Z', 'Η': 'H', 'Ι': 'I', 'Κ': 'K',
     'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T', 'Υ': 'Y', 'Χ': 'X'
@@ -56,7 +38,7 @@ const latinize = (s: string) => s.toUpperCase().replace(/[ΑΒΕΖΗΙΚΜΝΟΡ
 const makeKey = (building: string, floor: string, code: string) =>
     `${building.toLowerCase()}|${latinize(floor)}|${latinize(code)}`;
 
-const gisBuilding = (authBldId: string) => BUILDING_ALIASES[authBldId] ?? authBldId;
+const gisBuilding = (authBldId: string) => authBldId;
 
 const ROOM_CODE_RE = /([A-ZΑ-Ω])\s*-?\s*(\d{2,3})\s*$/;
 
@@ -90,8 +72,6 @@ export function gisKeysForRoom(room: GisRoomRef): string[] {
 }
 
 // --- Coordinate offset to align vectors with base map ---
-// The GeoServer vectors share coordinates with its raster floorplans (which cannot be shifted), so no offset is applied.
-// Kept as a hook in case the whole dataset turns out to be misaligned with the base map.
 const OFFSET = { x: 0, y: 0 };
 const DEG_LAT = 1 / 111320;
 const DEG_LNG = 1 / (111320 * Math.cos(40.63 * Math.PI / 180));
@@ -157,7 +137,7 @@ async function resolveLayer(building: string, floor: string): Promise<string | n
 
 const floorCache = new Map<string, Promise<GisFeatureCollection>>();
 
-/** All rooms (with geometry) of one floor layer. Floors are small (~10 rooms), so they are fetched whole and cached. */
+
 function getFloorRooms(layer: string): Promise<GisFeatureCollection> {
     let p = floorCache.get(layer);
     if (!p) {
@@ -168,12 +148,8 @@ function getFloorRooms(layer: string): Promise<GisFeatureCollection> {
     return p;
 }
 
-// --- Active functions ---
 
-/**
- * Match keys (see gisKeysForRoom) of every room present in the GIS, cached for 24h (see ./cache).
- * An empty index is treated as a failed fetch, so it is never cached over a good one.
- */
+
 export async function getAllSpaceIds(options?: { forceFresh?: boolean }): Promise<Set<string>> {
     const keys = await cachedMapFetch(
         MAP_CACHE_KEYS.gisIndex,
@@ -184,7 +160,7 @@ export async function getAllSpaceIds(options?: { forceFresh?: boolean }): Promis
     return new Set(keys);
 }
 
-/** Fetched in a single WFS POST with one <Query> per floor layer, without geometry (~5 s server-side). */
+
 async function fetchGisIndex(): Promise<string[]> {
     const layers = await getRoomLayers();
     const props = PROPS_NO_GEOM.map(p => `<wfs:PropertyName>${p}</wfs:PropertyName>`).join('');
@@ -204,7 +180,7 @@ async function fetchGisIndex(): Promise<string[]> {
     return [...keys];
 }
 
-/** The GIS room feature (with polygon geometry) for an app room, or null if it is not mapped. */
+/** GIS room for an app room, or null if it is not mapped. */
 export async function getSpaceById(room: GisRoomRef): Promise<GisFeature | null> {
     const building = gisBuilding(room.authBldId);
     for (const { floor, key } of roomCandidates(room)) {
@@ -217,7 +193,7 @@ export async function getSpaceById(room: GisRoomRef): Promise<GisFeature | null>
     return null;
 }
 
-/** Polygon and centre point of an app room, as GeoJSON features. */
+/** Polygon and centre point of room */
 export async function getSpaceGeometry(room: GisRoomRef) {
     const feature = await getSpaceById(room);
     if (!feature) return { point: null, polygon: null };
@@ -230,7 +206,7 @@ export async function getSpaceGeometry(room: GisRoomRef) {
 
 export type FloorPlan = { url: string; layers: string };
 
-/** WMS raster floorplan of the floor an app room is on (replaces the old vector floor-lines layer). */
+
 export async function getFloorDesign(room: GisRoomRef): Promise<FloorPlan | null> {
     const building = gisBuilding(room.authBldId);
     for (const { floor } of roomCandidates(room)) {
@@ -240,7 +216,7 @@ export async function getFloorDesign(room: GisRoomRef): Promise<FloorPlan | null
     return null;
 }
 
-// --- Unused (may be useful later) ---
+// --- DEPRECATED ---
 
 /* unused */ export async function getFloorPolygons(building: string, floor: string) {
     const layer = await resolveLayer(building, floor);

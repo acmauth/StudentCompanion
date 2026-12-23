@@ -48,15 +48,12 @@ const isValidRooms = (data: Record<string, Rooms["rooms"]>) =>
     !!data && typeof data === 'object' && !Array.isArray(data) &&
     Object.keys(data).length > 0 && Object.values(data).every(Array.isArray);
 
-/** Rooms of every building keyed by pykaBldId, cached for 24h (see ./cache). */
+/** Cached fetch rooms by building */
 export async function fetchRoomsForBuildings(buildingIds?: Set<string>, options?: { forceFresh?: boolean }): Promise<Record<string, Rooms["rooms"]>> {
     return cachedMapFetch(MAP_CACHE_KEYS.rooms, fetchAllRooms, isValidRooms, options);
 }
 
-/**
- * Warm the 24h map caches (buildings, rooms, GIS room index) in the background, e.g. at app launch.
- * Each entry only hits the network when its cached copy has expired; failures are logged and never cached.
- */
+
 export async function warmMapsCache(): Promise<void> {
     const results = await Promise.allSettled([
         authApi.getBuildings(),

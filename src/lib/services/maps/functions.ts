@@ -13,7 +13,7 @@ async function fetchBuildings(): Promise<apitypes.Buildings> {
     return data;
 }
 
-/** All buildings, cached for 24h (see ./cache). */
+/** Get buildigns cached (24h) */
 export function getBuildings(options?: { forceFresh?: boolean }): Promise<apitypes.Buildings> {
     return cachedMapFetch(
         MAP_CACHE_KEYS.buildings,
