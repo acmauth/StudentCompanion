@@ -1,18 +1,19 @@
-// Usage: import { getVocativeCase } from '$methods/format/getVocativeCase';
-// Usage: getVocativeCase('Αλέξανδρος');
+import { removeDiacritics } from './removeDiacritics';
 
 /*
 * This function returns the vocative case of a given name.
-* It can handle names with spaces, and it preserves the case of the input.
+* It can handle names with spaces or hyphens, and it preserves the case of the input.
 *
 * Names in -ας/-άς/-ης/-ής just drop the final -ς:
 *   Κώστας -> Κώστα, Θωμάς -> Θωμά, Γιάννης -> Γιάννη, Ηρακλής -> Ηρακλή
 * Names in -ος pick their ending according to where the word is stressed:
 *   οξύτονα (last syllable)          -ός -> -έ   Στυλιανός -> Στυλιανέ
 *   παροξύτονα (second from the end) -ος -> -ο   Γιώργος -> Γιώργο, Νίκος -> Νίκο
+*     except those in PAROXYTONES_IN_E    -ος -> -ε   Κωνσταντίνος -> Κωνσταντίνε
 *   προπαροξύτονα (third from the end) -ος -> -ε Αλέξανδρος -> Αλέξανδρε, Λάζαρος -> Λάζαρε
-* Names with no accent at all (e.g. written in capitals) fall back to -ο, since
-* the stress cannot be detected: ΓΙΩΡΓΟΣ -> ΓΙΩΡΓΟ.
+* Names with no accent at all (e.g. written in capitals) give no stress to go by, so
+* the number of syllables decides: up to two take -ο (ΝΙΚΟΣ -> ΝΙΚΟ), longer ones take
+* -ε (ΑΛΕΞΑΝΔΡΟΣ -> ΑΛΕΞΑΝΔΡΕ), except those in LONG_PAROXYTONES (ΓΙΩΡΓΟΣ -> ΓΙΩΡΓΟ).
 * Names in -ων/-ωρ take -α: Πλάτων -> Πλάτωνα, Έκτωρ -> Έκτορα
 *
 * Example: getVocativeCase('Αλέξανδρος') returns 'Αλέξανδρε'
@@ -20,21 +21,40 @@
 */
 export function getVocativeCase (name: string): string {
     return name
-        .split(" ")
+        .split(/([\s-]+)/)     // the capturing group keeps the separators
         .map(getVocativeCaseSingle)
-        .join(" ");
+        .join("");
 }
 
 /*
 * Names that none of the rules below can produce.
-* Key is the name in lowercase, value is [how many letters to drop, what to put in their place].
+* Key is the name in lowercase without accents, value is [how many letters to drop, what to put in their place].
 */
 const IRREGULAR: Record<string, [number, string]> = {
-    'λέων': [2, 'οντα']     // Λέων -> Λέοντα (not Λέωνα)
+    'λεων': [2, 'οντα']     // Λέων -> Λέοντα (not Λέωνα)
 };
 
+/*
+* Names stressed on the second syllable from the end that take -ε instead of -ο.
+* In lowercase without accents.
+*/
+const PAROXYTONES_IN_E = new Set(['κωνσταντινος', 'αυγουστινος']);
+
+/*
+* Names in -ο that analyseStress counts as three syllables or more. Only looked up when
+* the name is written without an accent, as the accent alone is enough otherwise.
+* In lowercase without accents.
+*/
+const LONG_PAROXYTONES = new Set([
+    'γιωργος', 'γιαννος', 'γιαγκος', 'αλεκος', 'βαλεντινος', 'ερρικος', 'λεοναρδος',
+    'λυκουργος', 'μανουσος', 'μαρινος', 'ματθαιος', 'ροδολφος', 'φραγκισκος'
+]);
+
 export function getVocativeCaseSingle (name: string): string {
-    const irregular = IRREGULAR[name.toLowerCase()];
+    // An accent may be stored as a separate character (NFD); merge it with its letter.
+    name = name.normalize('NFC');
+
+    const irregular = IRREGULAR[lookupKey(name)];
     if (irregular) {
         return replaceEnding(name, irregular[0], irregular[1]);
     }
@@ -63,12 +83,23 @@ function maleInOS(name: string): string {
         return replaceEnding(name, 1, 'να');    // Πλάτων -> Πλάτωνα, Σόλων -> Σόλωνα
     }
 
-    switch (stressFromEnd(name)) {
-        case 1:  return replaceEnding(name, 2, 'έ');    // Στυλιανός -> Στυλιανέ
-        case 2:  return replaceEnding(name, 2, 'ο');    // Γιώργος -> Γιώργο
-        case 0:  return replaceEnding(name, 2, 'ο');    // no accent to go by: ΓΙΩΡΓΟΣ -> ΓΙΩΡΓΟ
-        default: return replaceEnding(name, 2, 'ε');    // Αλέξανδρος -> Αλέξανδρε
+    const { syllables, stressFromEnd } = analyseStress(name);
+    const key = lookupKey(name);
+
+    switch (stressFromEnd) {
+        case 1:     // Στυλιανός -> Στυλιανέ
+            return replaceEnding(name, 2, 'έ');
+        case 2:     // Γιώργος -> Γιώργο, but Κωνσταντίνος -> Κωνσταντίνε
+            return replaceEnding(name, 2, PAROXYTONES_IN_E.has(key) ? 'ε' : 'ο');
+        case 0:     // no accent to go by: ΝΙΚΟΣ -> ΝΙΚΟ, ΓΙΩΡΓΟΣ -> ΓΙΩΡΓΟ, ΑΛΕΞΑΝΔΡΟΣ -> ΑΛΕΞΑΝΔΡΕ
+            return replaceEnding(name, 2, syllables <= 2 || LONG_PAROXYTONES.has(key) ? 'ο' : 'ε');
+        default:    // Αλέξανδρος -> Αλέξανδρε
+            return replaceEnding(name, 2, 'ε');
     }
+}
+
+function lookupKey(name: string): string {
+    return removeDiacritics(name).toLowerCase();
 }
 
 const VOWELS = 'αεηιουω';
@@ -81,11 +112,11 @@ const PLAIN_VOWEL: Record<string, string> = {
 };
 
 /*
-* Tells which syllable carries the accent, counting from the end of the word:
+* Counts the syllables and tells which one carries the accent, from the end of the word:
 * 1 for οξύτονα, 2 for παροξύτονα, 3 (or more) for προπαροξύτονα,
 * and 0 when the word carries no accent mark at all.
 */
-function stressFromEnd(name: string): number {
+function analyseStress(name: string): { syllables: number; stressFromEnd: number } {
     const word = name.toLowerCase();
     let syllables = 0;
     let stressedSyllable = 0;
@@ -108,7 +139,10 @@ function stressFromEnd(name: string): number {
         if (stressed) stressedSyllable = syllables;
     }
 
-    return stressedSyllable === 0 ? 0 : syllables - stressedSyllable + 1;
+    return {
+        syllables,
+        stressFromEnd: stressedSyllable === 0 ? 0 : syllables - stressedSyllable + 1
+    };
 }
 
 function plainVowel(letter: string): string {
